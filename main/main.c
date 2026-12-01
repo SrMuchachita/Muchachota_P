@@ -58,6 +58,7 @@ LV_FONT_DECLARE(lv_font_distance);
 #include "esp_app_desc.h"
 #include "ota_http.h"
 #include "ui/lock_logos.h" // logotipo/isotipo Welltepp para pantalla de bloqueo
+#include "ui/game_platform.h" // juego secreto (3 toques debajo del slider de brillo)
 #include "main.h"
 
 
@@ -89,6 +90,7 @@ LV_FONT_DECLARE(lv_font_distance);
 #define TEST_UART_RX_DISPLAY   // Overlay en pantalla con tramas UART recibidas
 #define DEV_MODE               // Panel desarrollador: 5 taps en VERSION de SysInfo
 #define LOCK_SCREEN_ENABLE     // Pantalla de bloqueo al arrancar — comentar para desactivar
+//#define GAME_ENABLE            // Juego (Ajustes > Brillo, 3 toques debajo del slider) — DESACTIVADO por ahora; descomentar para volver a activarlo
 //#define TEST_UART_TEXT         // Prueba texto: envia 'U' cada 1s y muestra lo que recibe
 
 
@@ -220,6 +222,9 @@ static void rx_disp_log_frame(uint8_t reg, int32_t value);
 #endif
 #ifdef DEV_MODE
 static void dev_mode_init(void);
+#ifdef GAME_ENABLE
+static void game_secret_init(void);
+#endif
 static void dev_serial_add(const char *dir, const char *msg);
 static void dev_joy_log_update(void);
 static void encoder_display_toggle_create(void);
@@ -940,6 +945,9 @@ void app_main(void)
 #endif
 #ifdef DEV_MODE
     dev_mode_init();
+#ifdef GAME_ENABLE
+    game_secret_init();   /* Ajustes > Brillo: 3 toques debajo del slider abren el juego */
+#endif
 #endif
 
     vTaskDelay(pdMS_TO_TICKS(100));
@@ -6049,6 +6057,56 @@ static void dev_mode_init(void)
     ESP_LOGW(TAG, "*** DEV_MODE: toca 3x el panel VERSION en SysInfo para activar ***");
 }
 
+/* ===================== Juego secreto =====================
+ * Ajustes > Brillo: debajo del slider de brillo hay una zona invisible que ocupa
+ * todo el espacio libre del panel. 3 toques ahi (dentro de GAME_UNLOCK_MS) abren
+ * el juego (main/ui/game_platform.c). Muestra los mismos puntitos que el DEV MODE
+ * mientras se cuentan los toques. Al salir del juego (X) vuelve a esta pantalla.
+ * Replica en el simulador: sim_game_secret_wire() en sim/stubs/bigview_port.c.
+ * Solo se compila con GAME_ENABLE (arriba, junto a DEV_MODE). */
+#ifdef GAME_ENABLE
+#define GAME_UNLOCK_TAPS 3
+#define GAME_UNLOCK_MS   2000
+
+static void game_tap_event_cb(lv_event_t *e)
+{
+    (void)e;
+    static int      taps = 0;
+    static uint32_t t0   = 0;
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000ULL);
+
+    if (taps > 0 && (now - t0) > GAME_UNLOCK_MS) taps = 0;
+    if (taps == 0) t0 = now;
+    ++taps;
+    dot_show(taps);
+
+    if (taps >= GAME_UNLOCK_TAPS) {
+        taps = 0;
+        dot_hide();
+        ESP_LOGI(TAG, "Juego: abriendo (3 toques debajo del slider de brillo)");
+        game_platform_open();
+    }
+}
+
+static void game_secret_init(void)
+{
+    if (!objects.settings_content_brightness) return;
+    if (esp_lv_adapter_lock(-1) != ESP_OK) return;
+    /* hijo del panel (columna flex): con flex_grow ocupa todo lo que queda debajo del slider */
+    lv_obj_t *zone = lv_obj_create(objects.settings_content_brightness);
+    lv_obj_remove_style_all(zone);                 /* invisible */
+    lv_obj_set_width(zone, LV_PCT(100));
+    lv_obj_set_flex_grow(zone, 1);
+    lv_obj_add_flag(zone, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(zone, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(zone, game_tap_event_cb, LV_EVENT_CLICKED, NULL);
+    /* los dos joysticks del juego se leen con multitouch, igual que MODOS > Control Digital */
+    if (hmi_touch_multi_supported()) game_platform_set_touch_reader(hmi_touch_get_points);
+    esp_lv_adapter_unlock();
+    ESP_LOGW(TAG, "*** JUEGO: Ajustes > Brillo, toca 3x debajo del slider para abrirlo ***");
+}
+#endif /* GAME_ENABLE */
+
 // Llamado desde hmi_theme_apply en actions.c cuando el usuario cambia de tema
 void hmi_dev_retheme(void)
 {
@@ -6989,6 +7047,7 @@ static bool s_combo_open_fired = false; // evita reabrir en cada mensaje mientra
 static void bigview_check_reverse_servo_combo(void)
 {
     if (!BIGVIEW_JOYSTICK_COMBO_ENABLED) return;
+    if (game_platform_is_open()) return;   /* jugando: los joysticks son del juego, no abrir el panel */
     bool both = s_last_reversing_state && s_servo_down_state;
     if (both && !s_combo_open_fired) {
         s_combo_open_fired = true;
@@ -7179,6 +7238,114 @@ static void capture_toast_show(const char *text)
 #define JOY2_Y_CENTER      2132
 #define JOY_SERVO_DEADZONE 300
 
+/* ===================== Juego: joysticks de la consola =====================
+ * Con el juego abierto (Ajustes > Brillo, 3 toques debajo del slider), los
+ * joysticks de la consola manejan al robot del juego:
+ *   joystick 1 (motor) derecha / izquierda  -> avanza / retrocede, con la MISMA velocidad
+ *                                              que la consola le manda al motor real
+ *                                              (HMI_REG_MOTOR: cmd + vel 0..1000)
+ *   joystick 2 (camara) arriba / abajo      -> sube / baja la camara; la rapidez depende de
+ *                                              cuanto se empuja (poquito = lento, para apuntar fino)
+ *   boton J2 (mantener)                     -> dispara
+ *   brillo del LED del robot (boton J1)     -> nivel de luz 25/50/75/100 %
+ * Con el juego cerrado no cambia nada. OJO: la consola sigue mandando los
+ * comandos al robot real al mismo tiempo (eso lo maneja la consola, no la pantalla).
+ * Replica en el simulador: bloque "JUEGO abierto" en sim/stubs/robot_panel.c. */
+/* Lectura de los joysticks para el juego: COPIA de como los lee la consola (WP_C_V9_UP/main.c):
+ *  - el centro de cada eje se mide en reposo (la consola lo hace al encender; aca, con las
+ *    primeras GAME_JOY_CAL_SAMPLES lecturas al abrir el juego, con la palanca suelta),
+ *  - empujado = a mas de GAME_JOY_DEAD_MARGIN del centro (igual que DEAD_MARGIN = 600),
+ *  - palanca 1: adelante/atras tiene prioridad sobre derecha/izquierda (igual que la consola).
+ * Se usa la posicion CRUDA (HMI_REG_JOY1/JOY2), que la consola manda SIEMPRE cada 200 ms:
+ * si un mensaje se pierde, el siguiente corrige (no se puede quedar "pegado" andando, como
+ * pasaba con HMI_REG_MOTOR, que solo se manda cuando cambia). Digital, como el tactil.
+ * La camara con joystick va algo mas lenta que con el tactil (llega cada 200 ms: a toda
+ * velocidad, al soltar se pasaba). 1.0 = igual que el tactil. */
+#define GAME_JOY_DEAD_MARGIN 750     /* = DEAD_MARGIN de la consola (Muchachota_CV) */
+#define GAME_JOY_CAL_SAMPLES 3
+#define GAME_JOY_CAL_MAX_DEV 400     /* = JOY_CAL_MAX_DEV: centro medido lejos de 2048 -> usar 2048 */
+#define GAME_JOY_CAL_MAX_SPREAD 150  /* = JOY_CAL_MAX_SPREAD: muestras inestables -> usar 2048 */
+#define GAME_JOY_DEBUG       1       /* 1 = muestra en el juego lo que llega del joystick 1 */
+#define GAME_JOY_AIM_RATE    0.7f
+static volatile float s_game_move = 0;      /* -1..1: + avanza, - retrocede */
+static volatile float s_game_aimrate = 0;   /* -1..1: + sube la camara */
+static volatile bool  s_game_fire = false;
+static int     s_game_cal1_n = 0, s_game_cal2_n = 0;          /* lecturas de calibracion juntadas */
+static int16_t s_game_smp1x[GAME_JOY_CAL_SAMPLES], s_game_smp1y[GAME_JOY_CAL_SAMPLES], s_game_smp2y[GAME_JOY_CAL_SAMPLES];
+
+/* centro de un eje como joy_axis_center() de la consola: mediana de las muestras; si esta
+ * lejos de 2048 o las muestras se movian (palanca empujada al abrir), usa 2048 */
+static int32_t game_axis_center(int16_t *v, int cnt)
+{
+    int16_t a[GAME_JOY_CAL_SAMPLES];
+    memcpy(a, v, sizeof(int16_t) * cnt);
+    for (int i = 1; i < cnt; i++) for (int k = i; k > 0 && a[k] < a[k - 1]; k--) { int16_t t = a[k]; a[k] = a[k - 1]; a[k - 1] = t; }
+    int32_t med = a[cnt / 2], spread = a[cnt - 1] - a[0];
+    if (abs((int)(med - JOY_CENTER)) > GAME_JOY_CAL_MAX_DEV || spread > GAME_JOY_CAL_MAX_SPREAD) return JOY_CENTER;
+    return med;
+}
+static int32_t s_game_c1x = JOY_CENTER, s_game_c1y = JOY_CENTER, s_game_c2y = JOY2_Y_CENTER;
+
+static void game_joy_update(void)
+{
+    if (!game_platform_is_open()) return;
+    game_platform_set_ext_input(s_game_fire ? GP_IN_FIRE : 0);
+    game_platform_set_ext_axes(s_game_move, s_game_aimrate);
+}
+
+/* palanca 1 (motor): misma regla que la consola para decidir el comando del motor */
+static void game_joy1(int16_t x, int16_t y)
+{
+    if (!game_platform_is_open()) { s_game_cal1_n = 0; s_game_move = 0; return; }
+    if (s_game_cal1_n < GAME_JOY_CAL_SAMPLES) {          /* midiendo el centro (palanca suelta) */
+        s_game_smp1x[s_game_cal1_n] = x;
+        s_game_smp1y[s_game_cal1_n] = y;
+        if (++s_game_cal1_n == GAME_JOY_CAL_SAMPLES) {
+            s_game_c1x = game_axis_center(s_game_smp1x, GAME_JOY_CAL_SAMPLES);
+            s_game_c1y = game_axis_center(s_game_smp1y, GAME_JOY_CAL_SAMPLES);
+        }
+        s_game_move = 0;
+        game_joy_update();
+        return;
+    }
+    int cmd = MOTOR_CMD_STOP;
+    if      (y > s_game_c1y + GAME_JOY_DEAD_MARGIN) cmd = MOTOR_CMD_FORWARD;
+    else if (y < s_game_c1y - GAME_JOY_DEAD_MARGIN) cmd = MOTOR_CMD_REVERSE;
+    else if (x > s_game_c1x + GAME_JOY_DEAD_MARGIN) cmd = MOTOR_CMD_RIGHT;
+    else if (x < s_game_c1x - GAME_JOY_DEAD_MARGIN) cmd = MOTOR_CMD_LEFT;
+    /* en el juego (robot visto de costado): derecha o adelante = avanza; izquierda o atras = retrocede */
+    s_game_move = (cmd == MOTOR_CMD_RIGHT || cmd == MOTOR_CMD_FORWARD) ?  1.0f
+                : (cmd == MOTOR_CMD_LEFT  || cmd == MOTOR_CMD_REVERSE) ? -1.0f : 0;
+    game_joy_update();
+#if GAME_JOY_DEBUG
+    {   /* renglon en pantalla: lo que llega de la palanca 1, el centro usado y lo que decide */
+        static const char *const nm[] = { "PARADO", "ADELANTE", "ATRAS", "DERECHA", "IZQUIERDA" };
+        char b[96];
+        snprintf(b, sizeof(b), "J1 x=%d y=%d  centro=%d,%d  -> %s",
+                 (int)x, (int)y, (int)s_game_c1x, (int)s_game_c1y, nm[cmd]);
+        game_platform_set_debug(b);
+    }
+#endif
+}
+
+/* palanca 2 (camara), eje Y: en JOY2 "abajo" AUMENTA el valor */
+static void game_joy2(int16_t y)
+{
+    if (!game_platform_is_open()) { s_game_cal2_n = 0; s_game_aimrate = 0; return; }
+    if (s_game_cal2_n < GAME_JOY_CAL_SAMPLES) {
+        s_game_smp2y[s_game_cal2_n] = y;
+        if (++s_game_cal2_n == GAME_JOY_CAL_SAMPLES)
+            s_game_c2y = game_axis_center(s_game_smp2y, GAME_JOY_CAL_SAMPLES);
+        s_game_aimrate = 0;
+        game_joy_update();
+        return;
+    }
+    if      (y < s_game_c2y - GAME_JOY_DEAD_MARGIN) s_game_aimrate =  GAME_JOY_AIM_RATE;   /* arriba */
+    else if (y > s_game_c2y + GAME_JOY_DEAD_MARGIN) s_game_aimrate = -GAME_JOY_AIM_RATE;   /* abajo */
+    else                                            s_game_aimrate = 0;
+    game_joy_update();
+}
+
 // Sincroniza cabeza/cuello del HMI con la posicion REAL que informa la
 // consola (HMI_REG_SRV1/SRV2_ANGLE). Sin esto, si la consola mueve los servos
 // por su cuenta (p.ej. el boton fisico J2 de centrado), el HMI se queda con
@@ -7288,6 +7455,10 @@ void hmi_handle_reg(uint8_t reg, int32_t value)
         // reenvia el registro (action_robot_brightness_changed ya lo manda
         // cuando el cambio sale de aca; reenviarlo entraria en loop).
         int32_t slider_value = (value * 100 + 511) / 1023; // redondeado, no truncado
+        {   /* juego: el brillo del LED fija el nivel de luz (0 y 25 % -> 25 %, 50, 75, 100 %) */
+            int lvl = (int)((value * 4 + 511) / 1023);
+            game_platform_set_light_level(lvl < 1 ? 1 : lvl);
+        }
         HMI_LV_LOCKED(
             if (objects.obj16) {
                 lv_slider_set_value(objects.obj16, slider_value, LV_ANIM_OFF);
@@ -7585,6 +7756,7 @@ void hmi_handle_reg(uint8_t reg, int32_t value)
 #ifdef DEV_MODE
         s_joy_j1x = joy1_x; s_joy_j1y = joy1_y;
 #endif
+        game_joy1(joy1_x, joy1_y);   /* juego: lee la palanca 1 igual que la consola */
         break;
     }
 
@@ -7604,6 +7776,7 @@ void hmi_handle_reg(uint8_t reg, int32_t value)
         // JOY_SERVO_DEADZONE.
         s_servo_down_state = ((int32_t)joy2_y - JOY2_Y_CENTER) > JOY_SERVO_DEADZONE;
         bigview_check_reverse_servo_combo();
+        game_joy2(joy2_y);           /* juego: camara arriba/abajo, igual que la consola */
         break;
     }
 
@@ -7618,8 +7791,11 @@ void hmi_handle_reg(uint8_t reg, int32_t value)
         s_joy_btn1 = btn_j1; s_joy_btn2 = btn_j2;
         dev_joy_log_update();
 #endif
-        // Mantener B1 (joystick 1) presionado 2s abre el panel de manejo.
-        b1_hold_check(btn_j1);
+        // Mantener B1 (joystick 1) presionado 2s abre el panel de manejo
+        // (no mientras se juega: ahi el panel taparia el juego).
+        b1_hold_check(btn_j1 && !game_platform_is_open());
+        s_game_fire = btn_j2;    /* juego: mantener J2 = disparar */
+        game_joy_update();
         break;
     }
 

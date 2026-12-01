@@ -1207,45 +1207,63 @@ void sim_robot_battery_seed(void)
 // debajo del resto de controles de esa ventana. Llamar una vez desde ahi.
 static void sim_capture_button_create(lv_obj_t *parent); // definida mas abajo
 
-// Juego COSMO DEFENSA (main/ui/game_shooter.c, compartido con la placa).
+// Juego de plataformas (main/ui/game_platform.c, compartido con la placa).
 // Boton solo simulador para probarlo antes de decidir como se abre en la
 // placa real.
-#include "game_shooter.h"
 #include "game_platform.h"
 #include <SDL2/SDL.h>
-static void game_btn_cb(lv_event_t *e)
-{
-    (void)e;
-    sim_log("Juego: abrir COSMO DEFENSA");
-    game_shooter_open();
-}
 
-// Juego de plataformas: en la placa la entrada sera tactil/joystick; aca se
-// suma el teclado de la PC (varias teclas a la vez, que con el mouse no se
-// puede). Mientras el juego esta abierto, robot_panel.c ignora estas teclas.
-static void plat_kb_timer_cb(lv_timer_t *t)
+// Juego de plataformas: los controles del robot del simulador (joystick MOTOR,
+// joystick SERVOS, sliders de servo y de LED, teclado y control fisico) manejan
+// al robot del juego — ver el bloque "JUEGO abierto" en kb_poll_timer_cb de
+// robot_panel.c. Asi se prueba igual que en la placa con los joysticks de la consola.
+// Juego DESACTIVADO por ahora (igual que en main/main.c): para volver a
+// activarlo, definir GAME_ENABLE en sim/CMakeLists.txt (o al inicio de este
+// archivo y de sim_main.c).
+#ifdef GAME_ENABLE
+static void sim_game_open(const char *why)
 {
-    (void)t;
-    if (!game_platform_is_open()) return;
-    const Uint8 *ks = SDL_GetKeyboardState(NULL);
-    uint8_t m = 0;
-    if (ks[SDL_SCANCODE_LEFT]  || ks[SDL_SCANCODE_A]) m |= GP_IN_LEFT;
-    if (ks[SDL_SCANCODE_RIGHT] || ks[SDL_SCANCODE_D]) m |= GP_IN_RIGHT;
-    if (ks[SDL_SCANCODE_UP]    || ks[SDL_SCANCODE_W]) m |= GP_IN_UP;
-    if (ks[SDL_SCANCODE_Z]     || ks[SDL_SCANCODE_SPACE]) m |= GP_IN_JUMP;
-    if (ks[SDL_SCANCODE_X]     || ks[SDL_SCANCODE_J]) m |= GP_IN_FIRE;
-    if (ks[SDL_SCANCODE_C] || ks[SDL_SCANCODE_LSHIFT] || ks[SDL_SCANCODE_RSHIFT]) m |= GP_IN_RUN;
-    game_platform_set_ext_input(m);
+    sim_log("Juego: abrir (%s)", why);
+    game_platform_open();
 }
 
 static void game_plat_btn_cb(lv_event_t *e)
 {
     (void)e;
-    static lv_timer_t *kb_t = NULL;
-    if (!kb_t) kb_t = lv_timer_create(plat_kb_timer_cb, 10, NULL);
-    sim_log("Juego: abrir AVENTURA (base de plataformas)");
-    game_platform_open();
+    sim_game_open("boton del simulador");
 }
+
+// REPLICA de game_secret_init()/game_tap_event_cb() de main/main.c: Ajustes >
+// Brillo, zona invisible debajo del slider; 3 toques en menos de 2s abren el
+// juego. Si el main.c real cambia esta logica, reflejarlo aca a mano.
+static void sim_game_tap_cb(lv_event_t *e)
+{
+    (void)e;
+    static int      taps = 0;
+    static uint32_t t0   = 0;
+    uint32_t now = lv_tick_get();
+    if (taps > 0 && lv_tick_diff(now, t0) > 2000) taps = 0;
+    if (taps == 0) t0 = now;
+    ++taps;
+    sim_log("Brillo: toque %d/3 debajo del slider", taps);
+    if (taps >= 3) {
+        taps = 0;
+        sim_game_open("3 toques debajo del slider de brillo");
+    }
+}
+
+void sim_game_secret_wire(void)
+{
+    if (!objects.settings_content_brightness) return;
+    lv_obj_t *zone = lv_obj_create(objects.settings_content_brightness);
+    lv_obj_remove_style_all(zone);                 /* invisible */
+    lv_obj_set_width(zone, LV_PCT(100));
+    lv_obj_set_flex_grow(zone, 1);                 /* todo el espacio libre debajo del slider */
+    lv_obj_add_flag(zone, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(zone, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(zone, sim_game_tap_cb, LV_EVENT_CLICKED, NULL);
+}
+#endif /* GAME_ENABLE */
 
 void sim_extra_controls_create(lv_obj_t *parent)
 {
@@ -1256,17 +1274,8 @@ void sim_extra_controls_create(lv_obj_t *parent)
     lv_obj_set_style_text_color(title, lv_color_hex(SIM_TEXT_DIM), 0);
     lv_label_set_text(title, "SIMULADOR (extras)");
 
-    lv_obj_t *game_btn = lv_button_create(parent);
-    lv_obj_set_size(game_btn, LV_PCT(100), 44);
-    lv_obj_set_style_radius(game_btn, 4, 0);
-    lv_obj_set_style_shadow_opa(game_btn, 0, 0);
-    lv_obj_set_style_bg_color(game_btn, lv_color_hex(0x6A2FD0), 0);
-    lv_obj_add_event_cb(game_btn, game_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *game_lbl = lv_label_create(game_btn);
-    lv_obj_set_style_text_font(game_lbl, &lv_font_montserrat_14, 0);
-    lv_obj_center(game_lbl);
-    lv_label_set_text(game_lbl, LV_SYMBOL_PLAY "  JUEGO: COSMO DEFENSA");
 
+#ifdef GAME_ENABLE
     lv_obj_t *plat_btn = lv_button_create(parent);
     lv_obj_set_size(plat_btn, LV_PCT(100), 44);
     lv_obj_set_style_radius(plat_btn, 4, 0);
@@ -1277,6 +1286,7 @@ void sim_extra_controls_create(lv_obj_t *parent)
     lv_obj_set_style_text_font(plat_lbl, &lv_font_montserrat_14, 0);
     lv_obj_center(plat_lbl);
     lv_label_set_text(plat_lbl, LV_SYMBOL_PLAY "  JUEGO: AVENTURA (base)");
+#endif
 
     lv_obj_t *btn = lv_button_create(parent);
     s_fake_data_btn = btn;

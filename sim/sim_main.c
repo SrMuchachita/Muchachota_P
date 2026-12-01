@@ -65,6 +65,7 @@ void sim_camera_rl1_mode_wire(void);        // Ajustes > Camara: botones ON/OFF 
 
 // Definida en stubs/dev_mode_port.c
 void sim_dev_mode_wire(void); // MODO DESARROLLADOR: triple-toque en Sistema > Version + PIN
+void sim_game_secret_wire(void); // JUEGO: 3 toques debajo del slider de Ajustes > Brillo (bigview_port.c)
 void sim_set_main_display(lv_display_t *disp); // fija la display (para la captura de pantalla)
 
 // Definidas en stubs/robot_panel.c
@@ -92,6 +93,9 @@ static void sim_boot_finish(void)
     sim_camera_settings_init_hidden();
     sim_camera_rl1_mode_wire();
     sim_dev_mode_wire();
+#ifdef GAME_ENABLE   /* juego desactivado por ahora, igual que en main/main.c */
+    sim_game_secret_wire();
+#endif
 }
 
 static void splash_delete_cb(lv_timer_t *t)

@@ -68,6 +68,23 @@
   .tfield { margin-bottom:14px; max-width:560px; }
   .tfield input { width:100%; }
   .bad { color:#ff8a7a; font-size:12px; }
+  .cfg-group { margin-bottom:18px; }
+  .cfg-group h4 { margin:0 0 8px; color:var(--acc); font-size:14px; }
+  .cfg-row { display:grid; grid-template-columns: 270px 130px 1fr; gap:10px; align-items:center; padding:5px 0; border-bottom:1px solid #20242c; }
+  .cfg-row .lb { font-size:13px; }
+  .cfg-row .ds { font-size:11px; color:var(--dim); }
+  .cfg-row input[type=number] { width:120px; }
+  .cfg-row .kinds { display:flex; gap:6px; } .cfg-row .kinds input { width:62px; }
+  .cfg-warn { color:#f0c98a; font-size:11px; }
+  /* aviso grande al guardar */
+  #toast { position:fixed; left:50%; top:70px; transform:translateX(-50%); max-width:760px; z-index:50;
+           padding:14px 20px; border-radius:10px; font-size:15px; line-height:1.5; box-shadow:0 8px 30px rgba(0,0,0,.5); display:none; }
+  #toast.ok  { display:block; background:#13361d; border:2px solid #3fbf5f; color:#c9f5d4; }
+  #toast.err { display:block; background:#3d1616; border:2px solid #e05555; color:#ffd0d0; }
+  #toast button { margin-left:12px; }
+  .pickbox { font-size:12px; color:var(--dim); }
+  .pickbox input { font-size:12px; color:var(--dim); max-width:210px; }
+  #envWarn { margin:10px 18px 0; padding:10px 14px; border-radius:8px; background:#3a2a12; border:1px solid #8a5a12; color:#f0c98a; font-size:13px; line-height:1.6; }
 </style>
 </head>
 <body>
@@ -75,20 +92,31 @@
   <h1>🎮 Estudio de juegos</h1>
   <button class="primary" id="btnOpen">Abrir juego (.c)</button>
   <input type="file" id="fileInput" accept=".c,.h" style="display:none">
+  <label class="pickbox" title="Si el boton amarillo no abre nada, usa este">o elige: <input type="file" id="fileInput2" accept=".c,.h,.inc"></label>
   <button id="btnSave" disabled>💾 Guardar</button>
   <button id="btnDownload" disabled>Descargar copia</button>
   <span id="fileName"></span>
-  <span id="status">Abre (o arrastra aca) main/ui/game_platform.c o main/ui/game_shooter.c</span>
+  <span id="status">Abre (o arrastra aca) main/ui/game_platform.c</span>
 </header>
+<div id="toast"></div>
+<div id="envWarn" hidden>
+  <b>Asi el estudio no puede abrir ni guardar los archivos del proyecto.</b>
+  Pasa cuando se abre <b>dentro de VS Code</b> o en un navegador que no lo permite.<br>
+  Solucion: en la carpeta <code>tools</code> del proyecto haz <b>doble clic en <code>abrir_estudio.bat</code></b>
+  (lo abre en Chrome), o abre <code>tools\estudio_juegos.html</code> con doble clic en Chrome o Edge.
+  Mientras tanto puedes usar el boton <b>"o elige"</b> o <b>arrastrar el archivo</b> aca (se guarda como copia descargada).
+</div>
 <nav>
   <button class="active" data-tab="tabSprites">Figuras</button>
   <button data-tab="tabLevel">Nivel</button>
   <button data-tab="tabColors">Colores del mundo</button>
   <button data-tab="tabTexts">Textos</button>
+  <button data-tab="tabBg">Fondo (imagen)</button>
+  <button data-tab="tabCfg">Ajustes del juego</button>
 </nav>
 <main>
   <div class="empty" id="emptyMsg">
-    1. Pulsa <b>Abrir juego (.c)</b> y elige <code>main/ui/game_platform.c</code> (o <code>game_shooter.c</code>)
+    1. Pulsa <b>Abrir juego (.c)</b> y elige <code>main/ui/game_platform.c</code>
        — o <b>arrastra ese archivo</b> a esta pagina.<br>
     2. Edita figuras, nivel, colores y textos con el mouse.<br>
     3. Pulsa <b>Guardar</b> (en Chrome/Edge guarda directo en el archivo).<br>
@@ -184,6 +212,33 @@
   <section class="tab" id="tabTexts" hidden>
     <div class="panel" id="texts"></div>
   </section>
+
+  <!-- ===================== AJUSTES DEL JUEGO ===================== -->
+  <section class="tab" id="tabCfg" hidden>
+    <div class="panel" id="cfgBox"></div>
+  </section>
+
+  <!-- ===================== FONDO (IMAGEN) ===================== -->
+  <section class="tab" id="tabBg" hidden>
+    <div class="panel">
+      <h3>Imagen de fondo</h3>
+      <p class="hint" id="bgInfo">Este juego no usa imagen de fondo.</p>
+      <div class="row">
+        <button class="primary" id="btnBgOpen">Abrir fondo (.inc)</button>
+        <input type="file" id="bgIncInput" accept=".inc,.h,.c,.txt" style="display:none">
+        <button id="btnBgImport">🖼️ Reemplazar con imagen (PNG/JPG)…</button>
+        <input type="file" id="bgImgInput" accept="image/*" style="display:none">
+        <label class="s">Brillo</label><input type="range" id="bgBright" min="30" max="130" value="100">
+        <span class="hint" id="bgBrightLbl">100%</span>
+        <button id="btnBgSave" disabled>💾 Guardar fondo</button>
+      </div>
+      <canvas id="bgCanvas" width="800" height="480" style="max-width:100%; border:1px solid var(--line); border-radius:6px; margin-top:8px"></canvas>
+      <p class="hint">La imagen se guarda en el formato de la pantalla (RGB565) con el tamaño que usa el juego (ej. 400 × 240 =
+        188 KB de memoria del programa; el juego la agranda a pantalla completa al abrirse). En el juego se repite cada 800 px y se mueve mas lento que el
+        nivel (efecto profundidad). Tambien se ve detras del nivel en la pestaña <b>Nivel</b>.
+        Usa imagenes propias o con licencia libre.</p>
+    </div>
+  </section>
 </main>
 
 <script>
@@ -220,6 +275,7 @@ function parseSource(text) {
   if (pm) for (const e of pm[1].matchAll(/\{\s*'(.)',\s*0x([0-9A-Fa-f]{6})\s*\}/g)) palette.push({ k: e[1], rgb: e[2].toUpperCase() });
   for (const d of text.matchAll(/#define (C_\w+|COLOR_\w+)\s+0x([0-9A-Fa-f]{6})\b/g)) defines[d[1]] = d[2].toUpperCase();
   for (const t of text.matchAll(/#define (GAME_\w+)\s+"([^"]*)"/g)) texts[t[1]] = t[2];
+  parseCfg(text);
   levelThemes = {};
   for (const t of text.matchAll(/\{\s*(LEVEL_\w+)\s*,[^}]*?THEME_(\w+)/g)) levelThemes[t[1]] = t[2];
   if (!artOrder.length) throw new Error('No encontre figuras (static const char *const ART_...[]). ¿Es el archivo del juego?');
@@ -228,7 +284,7 @@ function parseSource(text) {
 function rowsBlock(rows) { return '\n' + rows.map(r => '    "' + r + '",').join('\n') + '\n'; }
 
 function buildSource() {
-  let out = src;
+  let out = buildCfg(src);
   out = out.replace(RE_ARR, (all, name) => {
     const rows = arts[name] || levels[name];
     return rows ? `static const char *const ${name}[] = {${rowsBlock(rows)}};` : all;
@@ -264,27 +320,48 @@ async function openFile() {
     loadText(await f.text(), f.name, h);
   } catch (e) {
     if (e.name === 'AbortError') return;
-    status('Este navegador bloqueo el selector (' + e.message + '). Arrastra el archivo .c a esta pagina, o abrela con doble clic desde el Explorador de Windows.', 'err');
+    status('El navegador bloqueo el selector (' + e.message + ').', 'err');
+    $('envWarn').hidden = false;
+    toast('<b>El navegador no dejo abrir el selector de archivos.</b><br>Usa el boton <b>"o elige"</b> de arriba o arrastra el archivo a la pagina. ' +
+          'Para poder guardar directo, abre el estudio con <code>tools\\abrir_estudio.bat</code>.', false);
   }
 }
 // arrastrar y soltar el .c sobre la pagina
 document.addEventListener('dragover', e => { e.preventDefault(); });
 document.addEventListener('drop', async e => {
   e.preventDefault();
-  const item = [...(e.dataTransfer.items || [])].find(i => i.kind === 'file');
-  if (!item) return;
-  if (dirty && !confirm('Hay cambios sin guardar. ¿Abrir otro archivo igual?')) return;
-  let handle = null;
-  if (canPicker && item.getAsFileSystemHandle) { try { handle = await item.getAsFileSystemHandle(); } catch (_) {} }
-  const f = handle ? await handle.getFile() : item.getAsFile();
-  if (f) loadText(await f.text(), f.name, handle);
+  const items = [...(e.dataTransfer.items || [])].filter(i => i.kind === 'file');
+  // primero los .c (el juego), despues los .inc (fondo); se pueden soltar juntos
+  const got = [];
+  for (const item of items) {
+    let handle = null;
+    if (canPicker && item.getAsFileSystemHandle) { try { handle = await item.getAsFileSystemHandle(); } catch (_) {} }
+    const f = handle ? await handle.getFile() : item.getAsFile();
+    if (f) got.push({ f, handle });
+  }
+  got.sort((a, b) => (/\.inc$/i.test(a.f.name) ? 1 : 0) - (/\.inc$/i.test(b.f.name) ? 1 : 0));
+  for (const { f, handle } of got) {
+    if (/\.inc$/i.test(f.name)) { loadIncText(await f.text(), f.name, handle); continue; }
+    if (dirty && !confirm('Hay cambios sin guardar. ¿Abrir otro archivo igual?')) return;
+    loadText(await f.text(), f.name, handle);
+  }
 });
+$('fileInput2').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  const text = await file.text();
+  if (/\.inc$/i.test(file.name)) loadIncText(text, file.name, null);
+  else { if (dirty && !confirm('Hay cambios sin guardar. ¿Abrir otro archivo igual?')) return; loadText(text, file.name, null); }
+};
+// si no se puede usar el selector moderno (dentro de VS Code, etc.), mostrar como solucionarlo
+if (!canPicker) $('envWarn').hidden = false;
 $('fileInput').onchange = async e => { const f = e.target.files[0]; if (f) loadText(await f.text(), f.name, null); e.target.value = ''; };
 
 function loadText(text, name, handle) {
   try { parseSource(text); }
   catch (e) { status(e.message, 'err'); return; }
   src = text; fileName = name; fileHandle = handle; undo.length = 0;
+  detectBgInclude(text);
   $('emptyMsg').style.display = 'none';
   document.querySelectorAll('.tab').forEach(t => t.hidden = false);
   curArt = artOrder[0]; curLevel = levelOrder[0] || null;
@@ -293,19 +370,45 @@ function loadText(text, name, handle) {
   $('pvScale').value = big ? big[1] : '2';
   setDirty(false);
   renderAll();
+  if (!handle) toast(`<b>Ojo:</b> asi como se abrio, el boton Guardar <b>no puede modificar</b> ${name} directamente: va a descargar una copia.<br>` +
+                     `Para guardar directo: abre <code>tools/estudio_juegos.html</code> con doble clic en <b>Chrome o Edge</b> y usa <b>Abrir juego (.c)</b>.`, false);
   status(`Abierto: ${artOrder.length} figuras, ${levelOrder.length} nivel(es), ${palette.length} colores.` +
-         (handle ? '' : ' (Este navegador no guarda directo: usa "Descargar copia")'), 'ok');
+         (handle ? '' : ' (Este navegador no guarda directo: usa "Descargar copia")') +
+         (bgIncName && !bgBase ? `  Usa el fondo ${bgIncName}: abrelo en la pestaña "Fondo (imagen)" o arrastralo aca.` : ''), 'ok');
+}
+
+let toastTimer = null;
+function toast(html, ok, ms = 9000) {
+  const t = $('toast'); t.innerHTML = html + ' <button onclick="this.parentNode.className=\'\'">OK</button>';
+  t.className = ok ? 'ok' : 'err';
+  clearTimeout(toastTimer); if (ok) toastTimer = setTimeout(() => t.className = '', ms);
+}
+
+// escribe en un archivo abierto con permiso de Chrome/Edge y verifica que quedo bien
+async function writeVerified(handle, text) {
+  if (handle.queryPermission && (await handle.queryPermission({ mode: 'readwrite' })) !== 'granted') {
+    const p = await handle.requestPermission({ mode: 'readwrite' });
+    if (p !== 'granted') throw new Error('no se dio permiso para modificar el archivo (cuando el navegador pregunte, elige "Guardar cambios" / "Permitir")');
+  }
+  const w = await handle.createWritable(); await w.write(text); await w.close();
+  const back = await (await handle.getFile()).text();
+  if (back !== text) throw new Error('el archivo no quedo igual despues de guardar');
 }
 
 async function save() {
   const text = buildSource();
   if (fileHandle) {
     try {
-      const w = await fileHandle.createWritable(); await w.write(text); await w.close();
+      await writeVerified(fileHandle, text);
       src = text; setDirty(false);
-      status('Guardado ✔  Ahora compila el simulador (mingw32-make en sim/build) y abre sim.exe.', 'ok');
+      status('Guardado ✔', 'ok');
+      toast(`<b>✔ Guardado en ${fileName}</b><br>Para verlo en el juego: cierra el simulador, compila (<code>mingw32-make</code> en <code>sim/build</code>) y abre <code>sim.exe</code>.`, true);
       return;
-    } catch (e) { status('No se pudo guardar directo (' + e.message + '). Descargo una copia.', 'err'); }
+    } catch (e) {
+      status('No se guardo: ' + e.message, 'err');
+      toast(`<b>✖ No se guardo en ${fileName}</b><br>${e.message}.<br>Puedes pulsar <b>Descargar copia</b> y reemplazar el archivo a mano en <code>main/ui/</code>.`, false);
+      return;
+    }
   }
   download(text);
 }
@@ -315,12 +418,15 @@ function download(text = buildSource()) {
   a.download = fileName || 'juego.c'; a.click();
   URL.revokeObjectURL(a.href);
   src = text; setDirty(false);
-  status('Copia descargada. Reemplaza con ella el archivo en main/ui/ y compila el simulador.', 'ok');
+  status('Copia descargada.', 'ok');
+  toast(`<b>Se descargo una copia de ${a.download}</b> (carpeta Descargas).<br>Este modo no modifica el archivo del proyecto: ` +
+        `copia ese archivo a <code>main/ui/</code> reemplazando el anterior, y compila el simulador.<br>` +
+        `Para guardar directo, abre esta pagina con doble clic en <b>Chrome o Edge</b> (no dentro de VS Code).`, false);
 }
 $('btnOpen').onclick = openFile;
 $('btnSave').onclick = save;
 $('btnDownload').onclick = () => download();
-window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (dirty || bgDirty) { e.preventDefault(); e.returnValue = ''; } });
 
 // ============================== utilidades de dibujo ==============================
 const palMap = () => Object.fromEntries(palette.map(p => [p.k, '#' + p.rgb]));
@@ -555,17 +661,18 @@ function renderSprites() { renderGroups(); renderEditor(); renderSwatches(); }
 
 // ============================== NIVEL ==============================
 const TILES = [
-  { ch: '.', name: 'Vacio' }, { ch: '#', name: 'Suelo' }, { ch: '=', name: 'Plataforma' },
-  { ch: 'B', name: 'Ladrillo' }, { ch: '^', name: 'Pinchos' }, { ch: 'o', name: 'Moneda' },
+  { ch: '.', name: 'Vacio' }, { ch: '#', name: 'Suelo' },
+  { ch: '^', name: 'Pinchos' },
   { ch: 'w', name: 'Caminante' }, { ch: 't', name: 'Torreta' }, { ch: 'P', name: 'Inicio' },
   { ch: 'C', name: 'Control' }, { ch: 'F', name: 'Meta' },
-  { ch: 'R', name: 'Escombros' }, { ch: 'r', name: 'Basura' },
+  { ch: 'R', name: 'Escombros' }, { ch: 'r', name: 'Basura' }, { ch: 'c', name: 'Trepadora' },
+  { ch: 'b', name: 'Negra' }, { ch: 'u', name: 'Rampa sube (2)' }, { ch: 'd', name: 'Rampa baja (2)' },
 ];
-const TILE_ART = { '^': 'ART_SPIKES', o: 'ART_COIN1', w: 'ART_WALK1', t: 'ART_TURRET', P: 'ART_P_IDLE', r: 'ART_DEBRIS' };
+const TILE_ART = { '^': 'ART_SPIKES', o: 'ART_COIN1', w: 'ART_WALK1', t: 'ART_TURRET', P: 'ART_P_FULL', r: 'ART_DEBRIS', c: 'ART_CRAWL1' };
 let levelThemes = {}, curTheme = '';   // LEVEL_2 -> 'TUNNEL' (de la tabla LEVELS[] del juego)
 const col = (k, d) => '#' + (defines[k] || d);
 function drawTile(ctx, ch, x, y, s, rows, cx, cy, pm) {
-  const solid = c => c === '#' || c === '=' || c === 'B';
+  const solid = c => c === '#' || c === '=' || c === 'B' || c === 'R';
   const ts = s / 16; // las texturas miden 16 px por bloque
   const tunnel = curTheme === 'TUNNEL';
   const groundArt = tunnel && arts.ART_TEX_CFLOOR ? arts.ART_TEX_CFLOOR : arts.ART_TEX_STONE;
@@ -574,7 +681,17 @@ function drawTile(ctx, ch, x, y, s, rows, cx, cy, pm) {
     if (top && tunnel) { ctx.fillStyle = col('C_RING', '9FB6CC'); ctx.fillRect(x, y, s, Math.max(1, s / 8)); }
     else if (top && arts.ART_TEX_SLIME) tileArt(ctx, arts.ART_TEX_SLIME, x, y - ts, s, arts.ART_TEX_SLIME.length * ts, ts);
     return; }
-  if (ch === 'R' && arts.ART_TEX_RUBBLE) { tileArt(ctx, arts.ART_TEX_RUBBLE, x, y, s, s, ts); return; }
+  if ((ch === 'u' || ch === 'd') && arts.ART_TEX_RAMP) {   // rampa: cada bloque muestra su mitad del dibujo
+    let i = 0; if (rows) { let k = cx - 1; while (k >= 0 && rows[cy][k] === ch) { i++; k--; } }
+    const half = arts.ART_TEX_RAMP.map(r => { const rr = ch === 'd' ? [...r].reverse().join('') : r; return rr.slice((i % 2) * 16, (i % 2) * 16 + 16); });
+    drawArt(ctx, half, x, y, ts); return; }
+  if (ch === 'b' && arts.ART_WALK1) {   // cucaracha negra: el mismo dibujo, oscurecido
+    const a = arts.ART_WALK1.map(r => r.replace(/[CH]/g, 'K').replace(/c/g, 'q'));
+    drawArt(ctx, a, x + (s - artW(a) * ts) / 2, y + s - a.length * ts, ts); return; }
+  if (ch === 'R' && arts.ART_TEX_RUBBLE) {
+    const up = rows && solid((rows[cy - 1] || '')[cx]), dn = rows && solid((rows[cy + 1] || '')[cx]);
+    const a = !up ? (arts.ART_TEX_RUBBLE_TOP || arts.ART_TEX_RUBBLE) : (!dn ? (arts.ART_TEX_RUBBLE_BOT || arts.ART_TEX_RUBBLE) : arts.ART_TEX_RUBBLE);
+    drawArt(ctx, a, x, y, ts); return; }
   if (ch === '=' && arts.ART_TEX_GRATE) { tileArt(ctx, arts.ART_TEX_GRATE, x, y, s, arts.ART_TEX_GRATE.length * ts, ts); return; }
   if (ch === 'B' && arts.ART_TEX_CRATE) { tileArt(ctx, arts.ART_TEX_CRATE, x, y, s, s, ts); return; }
   if (ch === '#') { ctx.fillStyle = col('C_DIRT', '8A5A2E'); ctx.fillRect(x, y, s, s);
@@ -620,7 +737,12 @@ function renderLevel() {
   const c = $('levelCanvas'); c.width = W * z; c.height = H * z;
   const ctx = c.getContext('2d'); ctx.font = `${Math.max(8, z - 4)}px monospace`;
   curTheme = levelThemes[curLevel] || '';
-  if (arts.ART_TEX_WALL) { // alcantarilla / tunel: pared de fondo + agua en las filas 13-14
+  const bgc = bgBase && bgTheme === curTheme ? bgAsCanvas() : null;
+  if (bgc) { // la imagen de fondo real del juego, a escala del nivel, repetida
+    const h = c.height, w = BG_W * h / BG_H;
+    for (let x = 0; x < c.width; x += w) ctx.drawImage(bgc, x, 0, w, h);
+    ctx.fillStyle = 'rgba(0,0,0,.15)'; ctx.fillRect(0, 0, c.width, c.height);
+  } else if (arts.ART_TEX_WALL) { // alcantarilla / tunel: pared de fondo + agua en las filas 13-14
     const tunnel = curTheme === 'TUNNEL' && arts.ART_TEX_CONCRETE;
     tileArt(ctx, tunnel ? arts.ART_TEX_CONCRETE : arts.ART_TEX_WALL, 0, 0, c.width, c.height, z / 16);
     ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(0, 0, c.width, c.height);
@@ -718,7 +840,7 @@ function renderWorld() {
     tileArt(ctx, arts.ART_TEX_CRATE, 230, 110, 128, 32, 2);
     rr(160, H - 96, 12, 5, col('C_BULLET', 'FFE34A'), 2);
     ctx.fillStyle = col('C_EBULLET', '9CFF3A'); ctx.beginPath(); ctx.arc(660, H - 110, 5, 0, 7); ctx.fill();
-    if (arts.ART_P_IDLE) drawArt(ctx, arts.ART_P_IDLE, 110, H - 64 - 32, 2, pm);
+    if (arts.ART_P_FULL || arts.ART_P_IDLE) drawArt(ctx, arts.ART_P_FULL || arts.ART_P_IDLE, 110, H - 64 - 32, 2, pm);
     if (arts.ART_WALK1) drawArt(ctx, arts.ART_WALK1, 560, H - 64 - 18, 2, pm);
     if (arts.ART_TURRET) drawArt(ctx, arts.ART_TURRET, 700, H - 64 - 32, 2, pm);
     return;
@@ -746,7 +868,7 @@ function renderWorld() {
   for (let i = 0; i < 4; i++) drawTile(ctx, 'B', 230 + i * 32, 130, 32, null, 0, 0, palMap());
   ctx.fillStyle = col('C_BULLET'); ctx.fillRect(160, H - 92, 12, 5);
   ctx.fillStyle = col('C_EBULLET'); ctx.beginPath(); ctx.arc(660, H - 120, 5, 0, 7); ctx.fill();
-  if (arts.ART_P_IDLE) drawArt(ctx, arts.ART_P_IDLE, 110, H - 62 - 32, 2);
+  if (arts.ART_P_FULL || arts.ART_P_IDLE) drawArt(ctx, arts.ART_P_FULL || arts.ART_P_IDLE, 110, H - 62 - 32, 2);
   if (arts.ART_WALK1) drawArt(ctx, arts.ART_WALK1, 560, H - 62 - 22, 2);
   if (arts.ART_TURRET) drawArt(ctx, arts.ART_TURRET, 700, H - 62 - 32, 2);
 }
@@ -766,12 +888,286 @@ function renderTexts() {
   if (!Object.keys(texts).length) box.insertAdjacentHTML('beforeend', '<p class="hint">Este archivo no tiene textos editables.</p>');
 }
 
+// ============================== AJUSTES DEL JUEGO ==============================
+// Numeros del juego que se pueden cambiar sin tocar el codigo. Solo aparecen los que existen en el archivo.
+const CFG = [
+  ['El robot', [
+    ['WALK_SPEED', 'Velocidad del robot', 'f', 50, 800],
+    ['RUN_SPEED', 'Velocidad con ACELERAR', 'f', 50, 900],
+    ['AIM_SPEED', 'Velocidad de la camara (grados por segundo)', 'f', 10, 300],
+    ['AIM_MIN', 'Camara: cuanto baja (grados, negativo)', 'f', -90, 0],
+    ['AIM_MAX', 'Camara: cuanto sube (90 = derecho arriba)', 'f', 0, 180],
+    ['FIRE_EVERY_MS', 'Tiempo entre disparos (milisegundos)', 'i', 50, 2000],
+    ['BULLET_SPEED', 'Velocidad del disparo', 'f', 100, 1500],
+    ['ROBOT_GIRA', 'Al ir hacia atras se da vuelta', 'b'],
+    ['CAN_JUMP', 'El robot puede saltar', 'b'],
+  ]],
+  ['Vida, vidas y premios', [
+    ['START_LIVES', 'Vidas al empezar', 'i', 1, 9],
+    ['KILLS_FOR_LIFE', 'Cucarachas eliminadas para ganar una vida', 'i', 1, 500],
+    ['POOP_CHANCE', 'Probabilidad de que salga caca al romper escombros (%)', 'i', 0, 100],
+    ['POOP_HEAL', 'Vida que da agarrar una caca', 'i', 0, 100],
+    ['POOP_LIFE_MS', 'Cuanto dura la caca en el piso (milisegundos)', 'i', 1000, 60000],
+    ['WHITE_HEAL', 'Vida que da matar una cucaracha blanca', 'i', 0, 100],
+    ['ACID_DMG', 'Dano del acido de la escupidora', 'i', 0, 100],
+    ['TURRET_DMG', 'Dano por tocar a la escupidora', 'i', 0, 100],
+    ['RUBBLE_FALL_DMG', 'Dano si un escombro cae encima del robot', 'i', 0, 100],
+  ]],
+  ['Cucarachas', [
+    ['KIND_HP', 'Disparos para matarla (marron / negra / blanca)', 'k3i', 1, 50],
+    ['KIND_SPEED', 'Velocidad, multiplica (marron / negra / blanca)', 'k3f', 0.1, 5],
+    ['KIND_DMG', 'Dano al tocar al robot (marron / negra / blanca)', 'k3i', 0, 100],
+    ['KIND_PTS', 'Puntos (marron / negra / blanca)', 'k3i', 0, 10000],
+    ['WALKER_SPEED', 'Velocidad de las que caminan', 'f', 10, 400],
+    ['CRAWL_SPEED', 'Velocidad de las trepadoras paseando', 'f', 10, 400],
+    ['CRAWL_DIVE_SPEED', 'Velocidad de las trepadoras al lanzarse', 'f', 10, 600],
+    ['WHITE_CHANCE', 'Probabilidad de cucaracha blanca (%)', 'i', 0, 100],
+    ['CRAWL_BLACK_CHANCE', 'Probabilidad de trepadora negra (%)', 'i', 0, 100],
+    ['TURRET_HP', 'Disparos para matar a la escupidora', 'i', 1, 50],
+    ['TURRET_FIRE_MS', 'Tiempo entre escupidas (milisegundos)', 'i', 200, 10000],
+    ['ENEMY_BULLET_SPD', 'Velocidad del acido', 'f', 50, 800],
+  ]],
+  ['Escombros y puntos', [
+    ['RUBBLE_FALL_SPEED', 'Velocidad a la que caen los escombros', 'f', 50, 2000],
+    ['PTS_RUBBLE', 'Puntos por romper un escombro', 'i', 0, 10000],
+    ['PTS_CRAWLER', 'Puntos extra por trepadora', 'i', 0, 10000],
+    ['PTS_TURRET', 'Puntos por escupidora', 'i', 0, 10000],
+    ['PTS_GOAL', 'Puntos por llegar a la meta', 'i', 0, 100000],
+  ]],
+  ['Oscuridad y luz del robot', [
+    ['DARKNESS', 'Tunel oscuro (con luz del robot)', 'b'],
+    ['DARK_OPA', 'Que tan oscuro (255 = negro total)', 'i', 0, 255, 'Menos de 255 se ve mas el tunel, pero en la placa va MAS LENTO.'],
+    ['LIGHT_LEN_LOW', 'Largo de la luz al 25 % (el minimo)', 'i', 60, 600, 'Mas largo = usa mas memoria de trabajo.'],
+    ['LIGHT_POWER_LOW', 'Intensidad de la luz al 25 % (1 = igual que al 100 %)', 'f', 0.1, 1],
+    ['LIGHT_LEN', 'Largo de la luz al 100 %', 'i', 80, 700, 'Mas largo = usa mas memoria de trabajo.'],
+    ['LIGHT_HALF', 'Ancho del haz al 100 % (medio angulo, grados)', 'f', 5, 80],
+    ['LIGHT_HALF_LOW', 'Ancho del haz al 25 % (medio angulo, grados)', 'f', 5, 80],
+    ['LIGHT_AMBIENT', 'Luz suave alrededor del robot (radio)', 'i', 0, 200],
+  ]],
+];
+let cfgVals = {};   // NOMBRE -> numero o [3 numeros]
+let cfgOrig = {};   // como estaban al abrir (solo se reescribe lo que cambio)
+
+function parseCfg(text) {
+  cfgVals = {};
+  for (const [, items] of CFG) for (const [name, , type] of items) {
+    if (type.startsWith('k3')) {
+      const m = new RegExp('static const (?:int|float)\\s+' + name + '\\[3\\]\\s*=\\s*\\{([^}]*)\\}').exec(text);
+      if (m) cfgVals[name] = m[1].split(',').map(v => parseFloat(v));
+    } else {
+      const m = new RegExp('#define ' + name + '\\s+\\(?(-?[0-9.]+)f?\\)?').exec(text);
+      if (m) cfgVals[name] = parseFloat(m[1]);
+    }
+  }
+  cfgOrig = JSON.parse(JSON.stringify(cfgVals));
+}
+function fmtNum(v, isFloat) {
+  if (!isFloat) return String(Math.round(v));
+  let t = String(Math.round(v * 1000) / 1000); if (!t.includes('.')) t += '.0'; return t + 'f';
+}
+function buildCfg(out) {
+  for (const [, items] of CFG) for (const [name, , type] of items) {
+    if (!(name in cfgVals)) continue;
+    if (JSON.stringify(cfgVals[name]) === JSON.stringify(cfgOrig[name])) continue;   // no cambio: no tocar el texto
+    const v = cfgVals[name];
+    if (type.startsWith('k3')) {
+      const isF = type === 'k3f';
+      out = out.replace(new RegExp('(static const (?:int|float)\\s+' + name + '\\[3\\]\\s*=\\s*\\{)[^}]*(\\})'),
+                        (a, p1, p2) => p1 + ' ' + v.map(x => fmtNum(x, isF)).join(', ') + ' ' + p2);
+    } else {
+      out = out.replace(new RegExp('(#define ' + name + '\\s+)\\(?-?[0-9.]+(f?)\\)?'),
+                        (a, p1, fsuf) => p1 + (type === 'f' || fsuf ? fmtNum(v, true) : fmtNum(v, false)));
+    }
+  }
+  return out;
+}
+function renderCfg() {
+  const box = $('cfgBox');
+  box.innerHTML = '<h3>Ajustes del juego</h3><p class="hint">Cambia los numeros y pulsa <b>Guardar</b>; despues compila. ' +
+                  'Pasa el mouse sobre cada nombre para ver como se llama en el codigo.</p>';
+  for (const [group, items] of CFG) {
+    const present = items.filter(it => it[0] in cfgVals);
+    if (!present.length) continue;
+    const g = document.createElement('div'); g.className = 'cfg-group';
+    g.innerHTML = '<h4>' + group + '</h4>';
+    for (const [name, label, type, mn, mx, warn] of present) {
+      const row = document.createElement('div'); row.className = 'cfg-row';
+      row.innerHTML = '<div class="lb" title="' + name + '">' + label + '</div><div class="ctl"></div><div class="ds">' + (warn ? '<span class="cfg-warn">' + warn + '</span>' : '') + '</div>';
+      const ctl = row.querySelector('.ctl');
+      const step = (type === 'f' || type === 'k3f') ? 'any' : '1';
+      if (type === 'b') {
+        const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!cfgVals[name];
+        cb.onchange = () => { cfgVals[name] = cb.checked ? 1 : 0; setDirty(true); };
+        ctl.appendChild(cb);
+      } else if (type.startsWith('k3')) {
+        const k = document.createElement('div'); k.className = 'kinds';
+        cfgVals[name].forEach((v, i) => {
+          const inp = document.createElement('input'); inp.type = 'number'; inp.step = step; inp.min = mn; inp.max = mx; inp.value = v;
+          inp.title = ['marron', 'negra', 'blanca'][i];
+          inp.oninput = () => { const x = parseFloat(inp.value); if (!isNaN(x)) { cfgVals[name][i] = Math.min(mx, Math.max(mn, x)); setDirty(true); } };
+          k.appendChild(inp);
+        });
+        ctl.appendChild(k);
+      } else {
+        const inp = document.createElement('input'); inp.type = 'number'; inp.step = step; inp.min = mn; inp.max = mx; inp.value = cfgVals[name];
+        inp.oninput = () => { const x = parseFloat(inp.value); if (!isNaN(x)) { cfgVals[name] = Math.min(mx, Math.max(mn, x)); setDirty(true); } };
+        ctl.appendChild(inp);
+      }
+      g.appendChild(row);
+    }
+    box.appendChild(g);
+  }
+  if (!Object.keys(cfgVals).length) box.insertAdjacentHTML('beforeend', '<p class="hint">Este archivo no tiene ajustes conocidos.</p>');
+}
+
+// ============================== FONDO (IMAGEN .inc) ==============================
+// El juego puede incluir una imagen 800x480 RGB565 desde un archivo .inc aparte
+// (ej. #include "game_tunnel_bg.inc" dentro de build_bg_tunnel()).
+let BG_W = 400, BG_H = 240;   // tamaño del fondo: se lee del juego y del archivo .inc
+let bgIncName = null, bgTheme = null;      // nombre del .inc que usa el juego y en que tema
+let bgBase = null;                          // ImageData original (sin brillo)
+let bgHandle = null, bgFileName = null, bgDirty = false;
+
+function detectBgInclude(text) {
+  bgIncName = null; bgTheme = null;
+  const m = /#include\s+"([^"]+\.inc)"/.exec(text);
+  if (!m) return;
+  bgIncName = m[1];
+  // tamaño que espera el juego: enum { TUNNEL_BG_W = GW / 2, ... } o numeros
+  const sz = /TUNNEL_BG_W\s*=\s*([^,]+),\s*TUNNEL_BG_H\s*=\s*([^}\s]+)/.exec(text);
+  if (sz) {
+    const ev = e => { e = e.replace('GW', '800').replace('GH', '480'); const p = e.split('/'); return Math.round(+p[0] / (p[1] ? +p[1] : 1)); };
+    const w = ev(sz[1]), h = ev(sz[2]); if (w > 0 && h > 0) { BG_W = w; BG_H = h; }
+  }
+  const before = text.slice(0, m.index);
+  const fn = [...before.matchAll(/static void (build_bg_\w+)\s*\(/g)].pop();
+  const after = text.slice(m.index, m.index + 4000);
+  bgTheme = /build_bg_tunnel|tunnel/i.test(after) || (fn && /tunnel/.test(fn[1])) ? 'TUNNEL' : 'SEWER';
+}
+
+function parseInc(text) {
+  const vals = text.match(/0x[0-9A-Fa-f]{1,4}\b/g) || [];
+  const hd = /(\d+)\s*x\s*(\d+)/.exec(text.slice(0, 300));          // "/* Fondo ..., 400 x 240, RGB565 */"
+  if (hd && +hd[1] * +hd[2] === vals.length) { BG_W = +hd[1]; BG_H = +hd[2]; }
+  else if (vals.length === 384000) { BG_W = 800; BG_H = 480; }
+  else if (vals.length === 96000)  { BG_W = 400; BG_H = 240; }
+  if (vals.length < BG_W * BG_H) throw new Error(`El archivo tiene ${vals.length} pixeles; se esperaban ${BG_W * BG_H} (${BG_W}x${BG_H}).`);
+  const img = new ImageData(BG_W, BG_H), d = img.data;
+  for (let i = 0; i < BG_W * BG_H; i++) {
+    const v = parseInt(vals[i], 16);
+    const r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
+    d[i*4] = (r << 3) | (r >> 2); d[i*4+1] = (g << 2) | (g >> 4); d[i*4+2] = (b << 3) | (b >> 2); d[i*4+3] = 255;
+  }
+  return img;
+}
+
+function bgCurrent() { // imagen con el brillo aplicado
+  if (!bgBase) return null;
+  const k = +$('bgBright').value / 100;
+  if (k === 1) return bgBase;
+  const out = new ImageData(BG_W, BG_H), s = bgBase.data, d = out.data;
+  for (let i = 0; i < s.length; i += 4) { d[i] = Math.min(255, s[i]*k); d[i+1] = Math.min(255, s[i+1]*k); d[i+2] = Math.min(255, s[i+2]*k); d[i+3] = 255; }
+  return out;
+}
+let bgCanvasCache = null;
+function bgAsCanvas() {
+  if (!bgBase) return null;
+  if (!bgCanvasCache) { bgCanvasCache = document.createElement('canvas'); bgCanvasCache.width = BG_W; bgCanvasCache.height = BG_H;
+    bgCanvasCache.getContext('2d').putImageData(bgCurrent(), 0, 0); }
+  return bgCanvasCache;
+}
+
+function buildInc(img) {
+  const d = img.data, lines = [`/* Fondo lateral del tunel, ${BG_W} x ${BG_H}, RGB565. (generado por tools/estudio_juegos.html) */`];
+  let row = [];
+  for (let i = 0; i < BG_W * BG_H; i++) {
+    const r = d[i*4] >> 3, g = d[i*4+1] >> 2, b = d[i*4+2] >> 3;
+    row.push('0x' + ((r << 11) | (g << 5) | b).toString(16).toUpperCase().padStart(4, '0'));
+    if (row.length === 12) { lines.push('    ' + row.join(', ') + ','); row = []; }
+  }
+  if (row.length) lines.push('    ' + row.join(', ') + ',');
+  return lines.join('\n') + '\n';
+}
+
+function loadIncText(text, name, handle) {
+  try { bgBase = parseInc(text); }
+  catch (e) { status('Fondo: ' + e.message, 'err'); return; }
+  bgFileName = name; bgHandle = handle; bgDirty = false;
+  $('bgBright').value = 100; bgCanvasCache = null;
+  renderBg(); if (src) renderLevel();
+  status(`Fondo ${name} cargado (800x480).` + (handle ? '' : ' Para guardar cambios se descargara una copia.'), 'ok');
+}
+
+function renderBg() {
+  const info = $('bgInfo');
+  if (bgIncName) info.innerHTML = `Este juego usa <code>main/ui/${bgIncName}</code> como fondo del nivel <b>${bgTheme === 'TUNNEL' ? 'tunel' : 'alcantarilla'}</b>.` +
+      (bgBase ? ` Abierto: <code>${bgFileName}</code>${bgDirty ? ' <b>(sin guardar)</b>' : ''}.` : ' Pulsa <b>Abrir fondo (.inc)</b> y elige ese archivo (o arrastralo a la pagina).');
+  else if (src) info.textContent = 'Este juego no incluye un archivo de fondo (.inc). Igual puedes abrir uno para verlo.';
+  $('bgBrightLbl').textContent = $('bgBright').value + '%';
+  $('btnBgSave').disabled = !bgBase;
+  if ($('bgCanvas').width !== BG_W || $('bgCanvas').height !== BG_H) { $('bgCanvas').width = BG_W; $('bgCanvas').height = BG_H; }
+  $('bgCanvas').style.width = '800px';   // se ve grande aunque la imagen sea chica (como en el juego)
+  $('bgCanvas').style.imageRendering = 'pixelated';
+  const ctx = $('bgCanvas').getContext('2d');
+  if (bgBase) ctx.putImageData(bgCurrent(), 0, 0);
+  else { ctx.fillStyle = '#0c0d10'; ctx.fillRect(0, 0, BG_W, BG_H); ctx.fillStyle = '#555'; ctx.font = '20px system-ui'; ctx.fillText('(sin imagen de fondo)', 10, 30); }
+}
+
+async function openInc() {
+  if (canPicker) {
+    try {
+      const [h] = await showOpenFilePicker({ types: [{ description: 'Fondo (.inc)', accept: { 'text/plain': ['.inc'] } }] });
+      const f = await h.getFile(); loadIncText(await f.text(), f.name, h);
+    } catch (e) { if (e.name !== 'AbortError') status('No se pudo abrir el fondo: ' + e.message, 'err'); }
+  } else $('bgIncInput').click();
+}
+$('btnBgOpen').onclick = openInc;
+$('bgIncInput').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadIncText(await f.text(), f.name, null); };
+$('bgBright').oninput = () => { if (!bgBase) return; bgDirty = true; bgCanvasCache = null; renderBg(); if (src) renderLevel(); };
+
+$('btnBgImport').onclick = () => $('bgImgInput').click();
+$('bgImgInput').onchange = e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = BG_W; c.height = BG_H;
+    const ctx = c.getContext('2d');
+    const k = Math.max(BG_W / img.width, BG_H / img.height); // cubrir 800x480 sin deformar (recorta lo que sobra)
+    const w = img.width * k, h = img.height * k;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, (BG_W - w) / 2, (BG_H - h) / 2, w, h);
+    bgBase = ctx.getImageData(0, 0, BG_W, BG_H);
+    if (!bgFileName) bgFileName = bgIncName || 'fondo.inc';
+    bgDirty = true; bgCanvasCache = null; renderBg(); if (src) renderLevel();
+    status(`Imagen ${img.width}x${img.height} ajustada a 800x480. Pulsa "Guardar fondo".`, 'ok');
+  };
+  img.src = URL.createObjectURL(f);
+};
+
+$('btnBgSave').onclick = async () => {
+  const text = buildInc(bgCurrent());
+  if (bgHandle) {
+    try { await writeVerified(bgHandle, text);
+      bgDirty = false; renderBg(); status('Fondo guardado ✔', 'ok');
+      toast(`<b>✔ Fondo guardado en ${bgFileName}</b><br>Compila el simulador para verlo en el juego.`, true); return;
+    } catch (e) {
+      status('No se guardo el fondo: ' + e.message, 'err');
+      toast(`<b>✖ No se guardo el fondo</b><br>${e.message}.`, false); return;
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = bgFileName || bgIncName || 'fondo.inc'; a.click(); URL.revokeObjectURL(a.href);
+  bgDirty = false; renderBg();
+  status(`Copia descargada. Ponla en main/ui/ con el nombre ${bgIncName || bgFileName} y compila.`, 'ok');
+};
+
 // ============================== pestañas ==============================
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === b.dataset.tab));
 });
-function renderAll() { renderSprites(); renderLevelTools(); renderLevel(); renderColors(); renderTexts(); }
+function renderAll() { renderSprites(); renderLevelTools(); renderLevel(); renderColors(); renderTexts(); renderBg(); renderCfg(); }
 </script>
 </body>
 </html>

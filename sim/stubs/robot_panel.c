@@ -646,9 +646,8 @@ static bool  s_dbg_btn_l3 = false, s_dbg_btn_r3 = false;
 static void kb_poll_timer_cb(lv_timer_t *t)
 {
     (void)t;
-    // Mientras el juego de plataformas esta abierto, el teclado es del juego
-    // (ver plat_kb_timer_cb en bigview_port.c): no mover el robot con WASD/flechas.
-    if (game_platform_is_open()) return;
+    // Con el juego abierto, estos mismos controles manejan al robot del juego
+    // (ver el bloque "JUEGO abierto" al final de esta funcion).
     const Uint8 *ks = SDL_GetKeyboardState(NULL);
     bool w = ks[SDL_SCANCODE_W], s = ks[SDL_SCANCODE_S];
     bool a = ks[SDL_SCANCODE_A], d = ks[SDL_SCANCODE_D];
@@ -838,6 +837,63 @@ static void kb_poll_timer_cb(lv_timer_t *t)
     s_dbg_j2y = pad_right_active ? pad_ry : (down ? 1.0f : 0.0f) - (up ? 1.0f : 0.0f);
     s_dbg_btn_l3 = btn_l3;
     s_dbg_btn_r3 = btn_r3;
+
+    // ---- JUEGO abierto: los mismos controles del robot manejan al robot del juego,
+    // como lo haran los joysticks de la consola en la placa:
+    //   joystick MOTOR derecha/izquierda (D/A, stick izq., botones RIGHT/LEFT; tambien FWD/REV) -> avanza/retrocede
+    //   servo 1 "cabeza" (flechas, stick der., slider)                      -> camara (90 = derecha)
+    //   brillo del LED (slider, L3, tecla L)                                -> luz 25/50/75/100 %
+    //   X / ESPACIO / boton A o R1 del control                              -> disparar
+    static bool    s_game_was_open = false;
+    static int32_t s_game_last_srv1 = -1, s_game_last_led = -1;
+    if (!game_platform_is_open()) { s_game_was_open = false; return; }
+    if (!s_game_was_open) { s_game_last_srv1 = -1; s_game_last_led = -1; s_game_was_open = true; }
+
+    EnterCriticalSection(&s_link.lock);
+    int32_t g_cmd = s_link.motor_cmd, g_vel = s_link.motor_vel, g_srv1 = s_link.servo[0], g_led = s_link.led_pwm;
+    LeaveCriticalSection(&s_link.lock);
+
+    uint8_t gm = 0;
+    /* solo en el juego: el robot se ve de costado, asi que el joystick a la DERECHA lo hace
+     * avanzar y a la IZQUIERDA retroceder (coincide con la pantalla). FWD/REV tambien sirven.
+     * La velocidad es la del motor (slider "Velocidad" o cuanto se empuja el stick), como en
+     * la placa con HMI_REG_MOTOR (cmd + vel 0..1000). */
+    /* digital, como en la placa y como los botones tactiles: avanza / retrocede / nada */
+    (void)g_vel;
+    float g_move = (g_cmd == 3 || g_cmd == 1) ? 1.0f : (g_cmd == 4 || g_cmd == 2) ? -1.0f : 0;
+    bool g_fire = ks[SDL_SCANCODE_X] || ks[SDL_SCANCODE_J] || ks[SDL_SCANCODE_SPACE];
+    if (s_pad) g_fire = g_fire || SDL_GameControllerGetButton(s_pad, SDL_CONTROLLER_BUTTON_A)
+                               || SDL_GameControllerGetButton(s_pad, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    if (g_fire) gm |= GP_IN_FIRE;
+    if (ks[SDL_SCANCODE_C] || ks[SDL_SCANCODE_LSHIFT] || ks[SDL_SCANCODE_RSHIFT]) gm |= GP_IN_RUN;
+
+    /* camara del juego: con flechas / stick derecho se mueve a la velocidad PROPIA del juego
+     * (el servo real sigue moviendose igual que siempre). Con el stick, la rapidez depende de
+     * cuanto se empuja (como la palanca 2 de la consola); las flechas = palanca a fondo.
+     * El slider "Servo 1 (cabeza)" la pone directo en ese angulo (90 = derecha). */
+    float g_aim = (float)((up ? 1 : 0) - (down ? 1 : 0)) * 0.7f;   /* digital, igual que GAME_JOY_AIM_RATE en main.c */
+    game_platform_set_ext_input(gm);
+    game_platform_set_ext_axes(g_move, g_aim);
+    if (up || down) s_game_last_srv1 = g_srv1;            /* no pisar el angulo del juego con el del servo */
+    else if (g_srv1 != s_game_last_srv1) { game_platform_set_aim((float)(g_srv1 - 90)); s_game_last_srv1 = g_srv1; }
+
+    /* tecla L = como el boton L3 de la consola: sube el brillo del LED de a 25 % (100 -> 0) */
+    static bool s_l_prev = false;
+    bool l_now = ks[SDL_SCANCODE_L];
+    if (l_now && !s_l_prev) {
+        int step = (int)((g_led * 4 + 511) / 1023);
+        step = (step + 1) % 5;
+        apply_led_value((int32_t)((uint32_t)step * 1023 / 4));
+        EnterCriticalSection(&s_link.lock);
+        g_led = s_link.led_pwm;
+        LeaveCriticalSection(&s_link.lock);
+    }
+    s_l_prev = l_now;
+    if (g_led != s_game_last_led) {
+        int lvl = (int)((g_led * 4 + 511) / 1023);   /* 0..4 (0 y 25 % = el minimo del juego) */
+        game_platform_set_light_level(lvl < 1 ? 1 : lvl);
+        s_game_last_led = g_led;
+    }
 }
 
 void robot_panel_get_joy_debug(float *j1x, float *j1y, float *j2x, float *j2y, bool *btn1, bool *btn2)
