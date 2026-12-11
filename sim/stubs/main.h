@@ -68,6 +68,7 @@ typedef enum
     HMI_REG_J1_CAPTURE_EVENT    = 0x2E,
     HMI_REG_J2_CAPTURE_EVENT    = 0x2F,
     HMI_REG_IMU_ZERO            = 0x30,
+    HMI_REG_FW_BUILD_DATE       = 0x31,
     HMI_CMD_MAX
 } hmi_reg_t;
 

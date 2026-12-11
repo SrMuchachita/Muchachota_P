@@ -707,6 +707,10 @@ void sim_version_panel_populate(void)
     row = lv_obj_get_child(panel, 4); if (row) lv_label_set_text(lv_obj_get_child(row, 1), "N/A (PC, no ESP-IDF)");
     row = lv_obj_get_child(panel, 5); if (row) lv_label_set_text(lv_obj_get_child(row, 1), __DATE__);
     row = lv_obj_get_child(panel, 6); if (row) lv_label_set_text(lv_obj_get_child(row, 1), "1");
+    // child(7) "Console FW :" — en la placa la llena HMI_REG_FW_VERSION de la consola.
+    row = lv_obj_get_child(panel, 7); if (row) lv_label_set_text(lv_obj_get_child(row, 1), "--- (sin consola)");
+    // child(8) "Console Build :" — en la placa la llena HMI_REG_FW_BUILD_DATE de la consola.
+    row = lv_obj_get_child(panel, 8); if (row) lv_label_set_text(lv_obj_get_child(row, 1), "--- (sin consola)");
 }
 
 // Copia de apply_robot_model() (main.c) — actualiza el pill superior y el

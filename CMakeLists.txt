@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(WP_P_V9_UP VERSION 1.0.86)
+project(WP_P_V9_UP VERSION 1.0.88)
 
 # Velocidad de dibujo: el proyecto compila todo en modo "buscar errores" (-Og, lento).
 # Solo la libreria que dibuja la pantalla (LVGL) se compila en modo rapido (-O2):

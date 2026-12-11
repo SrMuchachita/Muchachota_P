@@ -65,6 +65,7 @@ typedef enum
     HMI_REG_J1_CAPTURE_EVENT    = 0x2E,
     HMI_REG_J2_CAPTURE_EVENT    = 0x2F,
     HMI_REG_IMU_ZERO            = 0x30, // HMI -> Consola: 1 = re-capturar la lectura actual del IMU como nuevo cero (ANG X/Y)
+    HMI_REG_FW_BUILD_DATE       = 0x31, // Consola -> HMI: fecha de compilacion del FW consola: bits[31:16]=año, [15:8]=mes, [7:0]=dia (cada 2 s los primeros 10 s del boot)
     HMI_CMD_MAX
 } hmi_reg_t;
 

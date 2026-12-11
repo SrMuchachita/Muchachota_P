@@ -90,6 +90,7 @@ LV_FONT_DECLARE(lv_font_distance);
 #define TEST_UART_RX_DISPLAY   // Overlay en pantalla con tramas UART recibidas
 #define DEV_MODE               // Panel desarrollador: 5 taps en VERSION de SysInfo
 #define LOCK_SCREEN_ENABLE     // Pantalla de bloqueo al arrancar — comentar para desactivar
+#define HMI_TX_BOOT_DEBUG_MS 60000 // DIAGNOSTICO TEMPORAL: imprime cada PING y cada frame enviado a la consola los primeros 60 s del arranque (0 = apagado)
 //#define GAME_ENABLE            // Juego (Ajustes > Brillo, 3 toques debajo del slider) — DESACTIVADO por ahora; descomentar para volver a activarlo
 //#define TEST_UART_TEXT         // Prueba texto: envia 'U' cada 1s y muestra lo que recibe
 
@@ -278,6 +279,14 @@ static lv_obj_t          *led_hmi_conn       = NULL;
 static volatile uint32_t  s_last_pong_ms     = 0;
 static volatile bool      s_pong_received    = false;  // evita falso positivo al boot
 #define HMI_CONN_TIMEOUT_MS  3000  // apagar LED si no hay PONG en 3s
+// Version del firmware de la consola (HMI_REG_FW_VERSION). Se muestra en
+// System Info > Version, fila "Console FW :" (child 7 del panel).
+#define SYSINFO_ROW_CONSOLE_FW 7
+static char s_console_fw_version[16] = "---";
+// Fecha de compilacion del firmware de la consola (HMI_REG_FW_BUILD_DATE),
+// fila "Console Build :" (child 8 del panel).
+#define SYSINFO_ROW_CONSOLE_BUILD 8
+static char s_console_fw_build_date[16] = "---";
 #if defined(DEV_MODE) && defined(TEST_UART_RX_DISPLAY)
 static bool s_rx_log_enabled = true;
 #endif
@@ -986,7 +995,7 @@ void app_main(void)
                 lv_label_set_text(objects.sysinfo_console_serial_value, sn_short);
         }
 
-        /*SET VERSION INFO — panel: child(0)=titulo, child(1..6)=filas, cada fila child(1)=valor*/
+        /*SET VERSION INFO — panel: child(0)=titulo, child(1..7)=filas, cada fila child(1)=valor*/
         {
             lv_obj_t *panel = objects.sysinfo_content_version;
             if (panel) {
@@ -1002,6 +1011,11 @@ void app_main(void)
                     snprintf(bc_buff, sizeof(bc_buff), "%lu", hmi_get_boot_count());
                     lv_label_set_text(lv_obj_get_child(row, 1), bc_buff);
                 }
+                // Ultima version conocida de la consola ("---" si todavia no llego;
+                // se actualiza sola desde el case HMI_REG_FW_VERSION).
+                row = lv_obj_get_child(panel, SYSINFO_ROW_CONSOLE_FW); if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_version);
+                // Idem fecha de compilacion de la consola (case HMI_REG_FW_BUILD_DATE).
+                row = lv_obj_get_child(panel, SYSINFO_ROW_CONSOLE_BUILD); if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_build_date);
             }
         }
         esp_lv_adapter_unlock();
@@ -1148,6 +1162,13 @@ void vTaskHmiPing(void *pvParameters)
     }
 
     while (1) {
+#if HMI_TX_BOOT_DEBUG_MS
+        // DIAGNOSTICO TEMPORAL (ceros con bateria): solo los primeros segundos.
+        if ((uint32_t)(esp_timer_get_time() / 1000ULL) < HMI_TX_BOOT_DEBUG_MS) {
+            printf("[HMI TX PING] reg=0x%02X value=%d now=%u\n",
+                   (int)HMI_REG_PING, 1, (unsigned)(esp_timer_get_time() / 1000ULL));
+        }
+#endif
         hmi_send_data(HMI_REG_PING, 1);
 #ifdef DEV_MODE
         dev_serial_add("TX", "PING");
@@ -1175,7 +1196,19 @@ void vTaskHmiTransmit(void *pvParameters)
             frame[5] = (txFrame.value >> 8);
             frame[6] = (txFrame.value);
 
+#if HMI_TX_BOOT_DEBUG_MS
+            // DIAGNOSTICO TEMPORAL (ceros con bateria): solo los primeros segundos.
+            uint32_t dbg_now = (uint32_t)(esp_timer_get_time() / 1000ULL);
+            int escritos = uart_write_bytes(HMI_UART_PORT, frame, sizeof(frame));
+            if (dbg_now < HMI_TX_BOOT_DEBUG_MS) {
+                printf("[HMI TX FRAME] now=%u bytes=%02X %02X %02X %02X %02X %02X %02X (reg=0x%02X val=%d) escritos=%d\n",
+                       (unsigned)dbg_now,
+                       frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6],
+                       txFrame.reg, (int)txFrame.value, escritos);
+            }
+#else
             uart_write_bytes(HMI_UART_PORT, frame, sizeof(frame));
+#endif
         }
 
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -1337,6 +1370,10 @@ static void rx_disp_log_frame(uint8_t reg, int32_t value)
     case HMI_REG_FW_VERSION:
         snprintf(meaning, sizeof(meaning), "FW_VER=%u.%u.%u",
                  (unsigned)((value >> 16) & 0xFF), (unsigned)((value >> 8) & 0xFF), (unsigned)(value & 0xFF));
+        break;
+    case HMI_REG_FW_BUILD_DATE:
+        snprintf(meaning, sizeof(meaning), "FW_BUILD=%04u-%02u-%02u",
+                 (unsigned)((value >> 16) & 0xFFFF), (unsigned)((value >> 8) & 0xFF), (unsigned)(value & 0xFF));
         break;
     case HMI_REG_WIFI_STATUS:
         snprintf(meaning, sizeof(meaning), "CONSOLE_WIFI=%ld", (long)value);
@@ -7899,14 +7936,42 @@ void hmi_handle_reg(uint8_t reg, int32_t value)
 
     case HMI_REG_FW_VERSION:
     {
-        // Sin UI propia por ahora (se probo mostrarla en System Info >
-        // Version, pero el registro se pierde casi siempre por una carrera
-        // de arranque del lado de la consola — se manda una sola vez, sin
-        // reintento, ver WP_C_V9_UP\main\main.c). Se deja solo el log.
+        // Se muestra en System Info > Version, fila "Console FW :". La
+        // consola la reenvia 5 veces en los primeros 10 s del boot (antes se
+        // mandaba una sola vez y se perdia por una carrera de arranque).
         uint8_t major = (value >> 16) & 0xFF;
         uint8_t minor = (value >> 8)  & 0xFF;
         uint8_t patch = value & 0xFF;
         ESP_LOGI(TAG, "HMI_REG_FW_VERSION: v%u.%u.%u", major, minor, patch);
+        snprintf(s_console_fw_version, sizeof(s_console_fw_version), "%u.%u.%u", major, minor, patch);
+        // Refrescar la fila si el panel ya existe (si no, la carga el bloque
+        // "SET VERSION INFO" al armar la interfaz).
+        if (objects.sysinfo_content_version) {
+            HMI_LV_LOCKED(
+                lv_obj_t *row = lv_obj_get_child(objects.sysinfo_content_version, SYSINFO_ROW_CONSOLE_FW);
+                if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_version);
+            );
+        }
+        break;
+    }
+
+    case HMI_REG_FW_BUILD_DATE:
+    {
+        // Fecha de compilacion del FW de la consola, se muestra en System
+        // Info > Version, fila "Console Build :". Llega cada 2 s durante los
+        // primeros 10 s del boot de la consola, igual que HMI_REG_FW_VERSION.
+        uint16_t year  = (value >> 16) & 0xFFFF;
+        uint8_t  month = (value >> 8)  & 0xFF;
+        uint8_t  day   = value & 0xFF;
+        snprintf(s_console_fw_build_date, sizeof(s_console_fw_build_date),
+                 "%04u-%02u-%02u", (unsigned)year, (unsigned)month, (unsigned)day);
+        if (objects.sysinfo_content_version) {
+            HMI_LV_LOCKED(
+                lv_obj_t *row = lv_obj_get_child(objects.sysinfo_content_version, SYSINFO_ROW_CONSOLE_BUILD);
+                if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_build_date);
+            );
+        }
+        ESP_LOGI(TAG, "HMI_REG_FW_BUILD_DATE: %s", s_console_fw_build_date);
         break;
     }
 

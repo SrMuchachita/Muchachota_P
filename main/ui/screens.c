@@ -2741,6 +2741,12 @@ void create_panel_sysinfo_version_guide() {
                 create_info_row(parent_obj, "ESP-IDF :", "---");
                 create_info_row(parent_obj, "Build Date :", "---");
                 create_info_row(parent_obj, "Boot Count :", "---");
+                // child(7): la llena main.c (SYSINFO_ROW_CONSOLE_FW) con la
+                // version que manda la consola (HMI_REG_FW_VERSION).
+                create_info_row(parent_obj, "Console FW :", "---");
+                // child(8): fecha de compilacion de la consola, la llena main.c
+                // (SYSINFO_ROW_CONSOLE_BUILD) desde HMI_REG_FW_BUILD_DATE.
+                create_info_row(parent_obj, "Console Build :", "---");
             }
         }
         {
@@ -2812,7 +2818,7 @@ void create_panel_sysinfo_version_guide() {
                         "SYSTEM INFO:\n"
                         "  Device: serial numbers and device name.\n"
                         "  Version: firmware/hardware/LVGL/ESP-IDF versions, build date,\n"
-                        "  boot count.\n"
+                        "  boot count, console firmware.\n"
                         "  Logs: recent system log.\n"
                         "  Update: turn on this screen's WiFi to check for its own\n"
                         "  firmware update. The Console section shows the console\n"
