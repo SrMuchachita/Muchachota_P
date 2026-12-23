@@ -1,0 +1,175 @@
+===============================================================================
+FIX: LED del ping/pong se apaga intermitentemente con la consola variante nueva
+===============================================================================
+
+SINTOMA
+-------
+El LED amarillo de conexion HMI<->consola (el del ping/pong, al lado del LED
+Online verde) se apaga a veces unos segundos y vuelve a prender. Aparecio
+despues de flashear la variante WP_CV_V9_GIT de la consola, que ahora manda
+dos registros nuevos repetidos al arranque (HMI_REG_FW_VERSION y
+HMI_REG_FW_BUILD_DATE).
+
+
+CAUSA RAIZ
+----------
+Los handlers nuevos agregados en main.c para HMI_REG_FW_VERSION (linea ~7937)
+y HMI_REG_FW_BUILD_DATE (linea ~7958) usan la macro HMI_LV_LOCKED(...), que
+esta definida en main.c:263 asi:
+
+    #define HMI_LV_LOCKED(expr) do { \
+        if (esp_lv_adapter_lock(-1) == ESP_OK) { expr; esp_lv_adapter_unlock(); } \
+    } while (0)
+
+El "-1" significa espera INFINITA por el lock de LVGL. Si LVGL esta ocupado
+renderizando algo (animacion, refresh, scroll), el handler se queda trabado
+indefinidamente dentro del switch de la tarea Rx.
+
+Mientras ese handler esta trabado, la tarea vTaskHmiRxProcess no puede
+procesar nada mas, INCLUIDOS los PONG (HMI_REG_PONG, 0x16) que la consola
+sigue mandando normalmente. Los PONG se acumulan en el buffer UART sin ser
+procesados.
+
+El timer hmi_conn_check_cb (main.c:8005) sigue corriendo cada 250ms desde
+LVGL y ve que (now - s_last_pong_ms) > HMI_CONN_TIMEOUT_MS (3000ms) ->
+APAGA el LED amarillo.
+
+Cuando el lock LVGL finalmente se libera, la tarea Rx despacha todos los
+mensajes acumulados, se procesa un PONG viejo, y el LED vuelve a encenderse.
+La consola NUNCA se desconecto realmente - era solo que el HMI no procesaba
+sus respuestas.
+
+
+FIX PROPUESTO
+-------------
+Que los handlers actualicen la variable string SIEMPRE (fuera del lock, son
+solo strings), y hagan el refresh de UI solo si pueden tomar el lock en un
+timeout corto (50 ms). Si no lo pueden tomar, no importa: la proxima vez que
+se abra el panel System Info, el bloque "SET VERSION INFO" (main.c:~989-1020)
+lo pinta con el valor actualizado de la variable.
+
+Esto NUNCA bloquea la tarea Rx mas de 50ms.
+
+
+CAMBIOS EN main.c
+-----------------
+
+1) HMI_REG_FW_VERSION (linea ~7937)
+
+ANTES:
+---------------------------------------------------------------
+    case HMI_REG_FW_VERSION:
+    {
+        uint8_t major = (value >> 16) & 0xFF;
+        uint8_t minor = (value >> 8)  & 0xFF;
+        uint8_t patch = value & 0xFF;
+        ESP_LOGI(TAG, "HMI_REG_FW_VERSION: v%u.%u.%u", major, minor, patch);
+        snprintf(s_console_fw_version, sizeof(s_console_fw_version), "%u.%u.%u", major, minor, patch);
+        if (objects.sysinfo_content_version) {
+            HMI_LV_LOCKED(
+                lv_obj_t *row = lv_obj_get_child(objects.sysinfo_content_version, SYSINFO_ROW_CONSOLE_FW);
+                if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_version);
+            );
+        }
+        break;
+    }
+---------------------------------------------------------------
+
+DESPUES:
+---------------------------------------------------------------
+    case HMI_REG_FW_VERSION:
+    {
+        uint8_t major = (value >> 16) & 0xFF;
+        uint8_t minor = (value >> 8)  & 0xFF;
+        uint8_t patch = value & 0xFF;
+        ESP_LOGI(TAG, "HMI_REG_FW_VERSION: v%u.%u.%u", major, minor, patch);
+        snprintf(s_console_fw_version, sizeof(s_console_fw_version), "%u.%u.%u", major, minor, patch);
+        // Fix: no trabar la tarea Rx si LVGL esta ocupado (timeout 50ms).
+        // Si no se puede refrescar ahora, la variable ya quedo actualizada y
+        // el bloque "SET VERSION INFO" la pinta la proxima vez que se abre el panel.
+        if (objects.sysinfo_content_version && esp_lv_adapter_lock(50) == ESP_OK) {
+            lv_obj_t *row = lv_obj_get_child(objects.sysinfo_content_version, SYSINFO_ROW_CONSOLE_FW);
+            if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_version);
+            esp_lv_adapter_unlock();
+        }
+        break;
+    }
+---------------------------------------------------------------
+
+
+2) HMI_REG_FW_BUILD_DATE (linea ~7958)
+
+ANTES:
+---------------------------------------------------------------
+    case HMI_REG_FW_BUILD_DATE:
+    {
+        uint16_t year  = (value >> 16) & 0xFFFF;
+        uint8_t  month = (value >> 8)  & 0xFF;
+        uint8_t  day   = value & 0xFF;
+        snprintf(s_console_fw_build_date, sizeof(s_console_fw_build_date),
+                 "%04u-%02u-%02u", (unsigned)year, (unsigned)month, (unsigned)day);
+        if (objects.sysinfo_content_version) {
+            HMI_LV_LOCKED(
+                lv_obj_t *row = lv_obj_get_child(objects.sysinfo_content_version, SYSINFO_ROW_CONSOLE_BUILD);
+                if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_build_date);
+            );
+        }
+        ESP_LOGI(TAG, "HMI_REG_FW_BUILD_DATE: %s", s_console_fw_build_date);
+        break;
+    }
+---------------------------------------------------------------
+
+DESPUES:
+---------------------------------------------------------------
+    case HMI_REG_FW_BUILD_DATE:
+    {
+        uint16_t year  = (value >> 16) & 0xFFFF;
+        uint8_t  month = (value >> 8)  & 0xFF;
+        uint8_t  day   = value & 0xFF;
+        snprintf(s_console_fw_build_date, sizeof(s_console_fw_build_date),
+                 "%04u-%02u-%02u", (unsigned)year, (unsigned)month, (unsigned)day);
+        // Fix: no trabar la tarea Rx si LVGL esta ocupado (timeout 50ms).
+        if (objects.sysinfo_content_version && esp_lv_adapter_lock(50) == ESP_OK) {
+            lv_obj_t *row = lv_obj_get_child(objects.sysinfo_content_version, SYSINFO_ROW_CONSOLE_BUILD);
+            if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_build_date);
+            esp_lv_adapter_unlock();
+        }
+        ESP_LOGI(TAG, "HMI_REG_FW_BUILD_DATE: %s", s_console_fw_build_date);
+        break;
+    }
+---------------------------------------------------------------
+
+
+NOTA ADICIONAL (opcional pero recomendada)
+------------------------------------------
+El mismo patron de HMI_LV_LOCKED(-1) con espera infinita se usa en varios
+otros handlers (grep "HMI_LV_LOCKED" en main.c). Cualquiera de ellos puede,
+en teoria, causar el mismo tipo de bloqueo con otros registros.
+
+Si se quiere prevenir a futuro, se puede CAMBIAR LA DEFINICION de la macro
+en main.c:263 para que use un timeout por defecto en vez de espera infinita.
+Por ejemplo:
+
+    #define HMI_LV_LOCKED(expr) do { \
+        if (esp_lv_adapter_lock(50) == ESP_OK) { expr; esp_lv_adapter_unlock(); } \
+    } while (0)
+
+Esto convierte todos los sitios en no bloqueantes de un solo cambio. El
+riesgo es que algunos refreshes de UI puedan perderse si LVGL esta ocupado
+en ese momento - habria que revisar cada uso para confirmar que la UI se
+repinta despues por otro camino (como pasa con los dos handlers de arriba).
+
+Para el fix minimo que arregla la desconexion reportada, alcanza con cambiar
+solo los dos handlers (FW_VERSION y FW_BUILD_DATE).
+
+
+COMPLEMENTO QUE YA SE APLICO EN LA CONSOLA (variante GIT)
+---------------------------------------------------------
+Como workaround adicional, en la consola se bajo la cantidad de reenvios de
+version/build_date de 5 a 2, y se espaciaron de 2s a 3s. Esto reduce la
+cantidad de mensajes extra que llegan al HMI en el arranque (de 10 a 4).
+Igual conviene aplicar este fix del HMI para eliminar la causa raiz.
+
+
+FIN
+===
