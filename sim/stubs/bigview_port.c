@@ -672,12 +672,18 @@ void sim_hmi_conn_indicator_create(void)
 
 void sim_console_serial_apply(void)
 {
-    char sn_buff[30];
-    snprintf(sn_buff, sizeof(sn_buff), "Console S/N :  RD90C-%s", SIM_SERIAL_NUMBER);
+    // Mismo formato que console_sn_format() de main.c: "260007" -> "WC-2026-000007".
+    const char *sn = SIM_SERIAL_NUMBER;
+    char sn_short[24];
+    if (strlen(sn) == 6)
+        snprintf(sn_short, sizeof(sn_short), "WC-20%.2s-00%s", sn, sn + 2);
+    else
+        snprintf(sn_short, sizeof(sn_short), "WC-%s", sn);
+
+    char sn_buff[40];
+    snprintf(sn_buff, sizeof(sn_buff), "Console S/N :  %s", sn_short);
     if (objects.serial_number) lv_label_set_text(objects.serial_number, sn_buff);
 
-    char sn_short[20];
-    snprintf(sn_short, sizeof(sn_short), "RD90C-%s", SIM_SERIAL_NUMBER);
     if (objects.sysinfo_console_serial_value) {
         lv_label_set_text(objects.sysinfo_console_serial_value, sn_short);
     }
@@ -784,21 +790,26 @@ static void sim_apply_robot_model(int32_t value)
     }
 }
 
-// Copia de apply_robot_serial() (main.c) — arma "Robot S/N: RD90R-NNNNNN" en
+// Copia de apply_robot_serial() (main.c) — arma "Robot S/N: WR-AAAA-NNNNNN" en
 // los mismos dos lugares que el registro real (dashboard + Sistema >
 // Dispositivo). En el firmware llega por HMI_REG_ROBOT_SERIAL; aca, como no
 // hay consola real, se simula un numero cada vez que "conectas" un modelo.
 static void sim_apply_robot_serial(int32_t value)
 {
-    char buff[30];
-    snprintf(buff, sizeof(buff), "Robot S/N   :  RD90R-%06ld", (long)value);
+    // Mismo formato que robot_sn_format() de main.c: 260010 -> "WR-2026-000010".
+    char sn_buff[24];
+    if (value >= 0 && value <= 999999)
+        snprintf(sn_buff, sizeof(sn_buff), "WR-20%02ld-%06ld", (long)(value / 10000), (long)(value % 10000));
+    else
+        snprintf(sn_buff, sizeof(sn_buff), "WR-%ld", (long)value);
+
+    char buff[40];
+    snprintf(buff, sizeof(buff), "Robot S/N   :  %s", sn_buff);
     set_var_robot_serial(buff);
     if (objects.robot_serial_number) {
         lv_label_set_text_static(objects.robot_serial_number, get_var_robot_serial());
     }
 
-    char sn_buff[20];
-    snprintf(sn_buff, sizeof(sn_buff), "RD90R-%06ld", (long)value);
     if (objects.sysinfo_robot_serial_value) {
         lv_label_set_text(objects.sysinfo_robot_serial_value, sn_buff);
     }

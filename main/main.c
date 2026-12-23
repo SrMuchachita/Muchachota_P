@@ -274,6 +274,17 @@ uint8_t g_battery_alert_enabled = 1; // 1=alerta de bateria critica habilitada (
 #define SERIAL_NUM_LEN  6
 static char s_serial_num[SERIAL_NUM_LEN + 1] = SERIAL_NUMBER;
 
+// Formato visible del N/S de la consola: "WC-AAAA-NNNNNN". Los 6 digitos
+// guardados son AANNNN (2 del año + 4 del numero): "260010" -> "WC-2026-000010".
+// Si no tiene 6 caracteres se muestra tal cual: "WC-<sn>".
+static void console_sn_format(char *out, size_t n, const char *sn)
+{
+    if (strlen(sn) == SERIAL_NUM_LEN)
+        snprintf(out, n, "WC-20%.2s-00%s", sn, sn + 2);
+    else
+        snprintf(out, n, "WC-%s", sn);
+}
+
 // Indicador de conexion HMI ↔ Consola
 static lv_obj_t          *led_hmi_conn       = NULL;
 static volatile uint32_t  s_last_pong_ms     = 0;
@@ -985,12 +996,13 @@ void app_main(void)
 
         /*SET DEVICE NUMBER*/
         {
-            char sn_buff[30];
-            snprintf(sn_buff, sizeof(sn_buff), "Console S/N :  RD90C-%s", s_serial_num);
+            char sn_short[24];
+            console_sn_format(sn_short, sizeof(sn_short), s_serial_num);
+
+            char sn_buff[40];
+            snprintf(sn_buff, sizeof(sn_buff), "Console S/N :  %s", sn_short);
             lv_label_set_text(objects.serial_number, sn_buff);
 
-            char sn_short[20];
-            snprintf(sn_short, sizeof(sn_short), "RD90C-%s", s_serial_num);
             if (objects.sysinfo_console_serial_value)
                 lv_label_set_text(objects.sysinfo_console_serial_value, sn_short);
         }
@@ -1046,35 +1058,42 @@ void vTaskUartHmiEvents(void *pvParameters)
             {
             // Evento de recepción de datos UART
             case UART_DATA:
-                //ESP_LOGI(TAG, "UART_DATA");
-                // Leer informacion del serial
-                rx_frame.len = event.size;
-
-                if (rx_frame.len > sizeof(rx_frame.buffer))
+            {
+                // Leer TODOS los bytes avisados, en bloques del tamano del
+                // buffer. Antes se leia un solo bloque y si llegaban mas bytes
+                // que el buffer, el resto quedaba en el driver y todas las
+                // lecturas siguientes quedaban corridas (frames partidos ->
+                // PONG perdidos -> LED de conexion apagado).
+                size_t remaining = event.size;
+                while (remaining > 0)
                 {
-                    rx_frame.len = sizeof(rx_frame.buffer);
-                }
+                    size_t chunk = remaining;
+                    if (chunk > sizeof(rx_frame.buffer)) chunk = sizeof(rx_frame.buffer);
+                    int leidos = uart_read_bytes(HMI_UART_PORT, rx_frame.buffer, chunk, pdMS_TO_TICKS(10));
+                    if (leidos <= 0) break;
+                    rx_frame.len = (uint8_t)leidos;
+                    remaining -= (size_t)leidos;
+                    // DEBUG (no sale con el nivel de log por defecto): con
+                    // ESP_LOGW se escribia en el serial por cada bloque recibido.
+                    ESP_LOGD(TAG, "[RAW RX] %d bytes: %02X %02X %02X %02X %02X %02X %02X",
+                             rx_frame.len,
+                             rx_frame.len > 0 ? rx_frame.buffer[0] : 0,
+                             rx_frame.len > 1 ? rx_frame.buffer[1] : 0,
+                             rx_frame.len > 2 ? rx_frame.buffer[2] : 0,
+                             rx_frame.len > 3 ? rx_frame.buffer[3] : 0,
+                             rx_frame.len > 4 ? rx_frame.buffer[4] : 0,
+                             rx_frame.len > 5 ? rx_frame.buffer[5] : 0,
+                             rx_frame.len > 6 ? rx_frame.buffer[6] : 0);
 
-                uart_read_bytes(HMI_UART_PORT, rx_frame.buffer, rx_frame.len, pdMS_TO_TICKS(10));
-                // DEBUG (no sale con el nivel de log por defecto): con
-                // ESP_LOGW se escribia en el serial por cada bloque recibido.
-                ESP_LOGD(TAG, "[RAW RX] %d bytes: %02X %02X %02X %02X %02X %02X %02X",
-                         rx_frame.len,
-                         rx_frame.len > 0 ? rx_frame.buffer[0] : 0,
-                         rx_frame.len > 1 ? rx_frame.buffer[1] : 0,
-                         rx_frame.len > 2 ? rx_frame.buffer[2] : 0,
-                         rx_frame.len > 3 ? rx_frame.buffer[3] : 0,
-                         rx_frame.len > 4 ? rx_frame.buffer[4] : 0,
-                         rx_frame.len > 5 ? rx_frame.buffer[5] : 0,
-                         rx_frame.len > 6 ? rx_frame.buffer[6] : 0);
-
-                // Enviar los datos a la cola
-                if (pdFALSE == xQueueSendToBack(xQueueHmiRx, &rx_frame, pdMS_TO_TICKS(10)))
-                {
-                    // Cola llena
-                    ESP_LOGE(TAG, "UART_DATA, Cola Llena");
+                    // Enviar los datos a la cola
+                    if (pdFALSE == xQueueSendToBack(xQueueHmiRx, &rx_frame, pdMS_TO_TICKS(10)))
+                    {
+                        // Cola llena
+                        ESP_LOGE(TAG, "UART_DATA, Cola Llena");
+                    }
                 }
                 break;
+            }
 
             // Event of HW FIFO overflow detected
             case UART_FIFO_OVF:
@@ -3160,11 +3179,11 @@ static void wifi_settings_ui_init(void)
 
 static void dev_serial_labels_update(void)
 {
-    char sn_buff[30];
-    snprintf(sn_buff, sizeof(sn_buff), "Console S/N :  RD90C-%s", s_serial_num);
+    char sn_short[24];
+    console_sn_format(sn_short, sizeof(sn_short), s_serial_num);
+    char sn_buff[40];
+    snprintf(sn_buff, sizeof(sn_buff), "Console S/N :  %s", sn_short);
     lv_label_set_text(objects.serial_number, sn_buff);
-    char sn_short[20];
-    snprintf(sn_short, sizeof(sn_short), "RD90C-%s", s_serial_num);
     if (objects.sysinfo_console_serial_value)
         lv_label_set_text(objects.sysinfo_console_serial_value, sn_short);
 }
@@ -6868,29 +6887,53 @@ void vTaskBatterySimTest(void *pvParameters)
 //*************************************************************************************
 //*****************************FUNCIONES DE UTILIDAD **********************************
 //*************************************************************************************
+// Un frame (7 bytes) puede llegar partido entre dos lecturas del UART. Los
+// bytes del final que todavia no forman un frame completo se guardan en
+// s_rx_acc y se completan con la lectura siguiente (antes se tiraban y se
+// perdia ese frame, p.ej. un PONG).
+#define HMI_FRAME_LEN 7
+static uint8_t  s_rx_acc[HMI_FRAME_LEN - 1 + sizeof(((hmi_rx_frame_t *)0)->buffer)];
+static uint16_t s_rx_acc_len = 0;
+
 void hmi_process_buffer(uint8_t *buffer, uint16_t len)
 {
     uint8_t reg;
     int32_t value;
 
-    for (int i = 0; i <= len - 7; i++)
-    {
-        if (buffer[i] == HMI_HEADER_1 && buffer[i+1] == HMI_HEADER_2)
-        {
-            reg = buffer[i+2];
+    if (len > sizeof(s_rx_acc) - s_rx_acc_len) {
+        s_rx_acc_len = 0;   // no deberia pasar: descartar lo viejo
+        if (len > sizeof(s_rx_acc)) len = sizeof(s_rx_acc);
+    }
+    memcpy(s_rx_acc + s_rx_acc_len, buffer, len);
+    s_rx_acc_len += len;
 
-            value = ((int32_t)buffer[i+3] << 24) |
-                    ((int32_t)buffer[i+4] << 16) |
-                    ((int32_t)buffer[i+5] << 8 ) |
-                    ((int32_t)buffer[i+6]);
+    uint16_t i = 0;
+    while (s_rx_acc_len - i >= HMI_FRAME_LEN)
+    {
+        if (s_rx_acc[i] == HMI_HEADER_1 && s_rx_acc[i+1] == HMI_HEADER_2)
+        {
+            reg = s_rx_acc[i+2];
+
+            value = ((int32_t)s_rx_acc[i+3] << 24) |
+                    ((int32_t)s_rx_acc[i+4] << 16) |
+                    ((int32_t)s_rx_acc[i+5] << 8 ) |
+                    ((int32_t)s_rx_acc[i+6]);
 
             hmi_handle_reg(reg, value);
 #ifdef TEST_UART_RX_DISPLAY
             rx_disp_log_frame(reg, value);
 #endif
-            i += 6; // saltar al siguiente frame
+            i += HMI_FRAME_LEN; // saltar al siguiente frame
+        }
+        else
+        {
+            i++;
         }
     }
+
+    // Guardar el resto (menos de 7 bytes) para la proxima lectura.
+    s_rx_acc_len -= i;
+    if (s_rx_acc_len > 0) memmove(s_rx_acc, s_rx_acc + i, s_rx_acc_len);
 }
 
 // Se llama UNA vez, desde app_main, justo antes de crear las tareas de
@@ -7001,17 +7044,29 @@ static void bat_blink_border_cb(lv_timer_t *timer)
 static int32_t s_cached_robot_serial = -1;
 static int32_t s_cached_robot_model  = -1;
 
+// Formato visible del N/S del robot: "WR-AAAA-NNNNNN", igual que el de la
+// consola (console_sn_format). La consola manda los 6 digitos AANNNN como
+// numero: 260010 -> "WR-2026-000010". Fuera de rango: "WR-<valor>".
+static void robot_sn_format(char *out, size_t n, int32_t value)
+{
+    if (value >= 0 && value <= 999999)
+        snprintf(out, n, "WR-20%02ld-%06ld", (long)(value / 10000), (long)(value % 10000));
+    else
+        snprintf(out, n, "WR-%ld", (long)value);
+}
+
 static void apply_robot_serial(int32_t value)
 {
-    char buff[30];
-    snprintf(buff, sizeof(buff), "Robot S/N   :  RD90R-%06ld", value);
+    char sn_buff[24];
+    robot_sn_format(sn_buff, sizeof(sn_buff), value);
+
+    char buff[40];
+    snprintf(buff, sizeof(buff), "Robot S/N   :  %s", sn_buff);
     set_var_robot_serial(buff);
 
     HMI_LV_SAFE_OBJ(objects.robot_serial_number,
         lv_label_set_text_static(objects.robot_serial_number, get_var_robot_serial()));
 
-    char sn_buff[20];
-    snprintf(sn_buff, sizeof(sn_buff), "RD90R-%06ld", value);
     HMI_LV_SAFE_OBJ(objects.sysinfo_robot_serial_value,
         lv_label_set_text(objects.sysinfo_robot_serial_value, sn_buff));
 }
@@ -7945,12 +8000,12 @@ void hmi_handle_reg(uint8_t reg, int32_t value)
         ESP_LOGI(TAG, "HMI_REG_FW_VERSION: v%u.%u.%u", major, minor, patch);
         snprintf(s_console_fw_version, sizeof(s_console_fw_version), "%u.%u.%u", major, minor, patch);
         // Refrescar la fila si el panel ya existe (si no, la carga el bloque
-        // "SET VERSION INFO" al armar la interfaz).
-        if (objects.sysinfo_content_version) {
-            HMI_LV_LOCKED(
-                lv_obj_t *row = lv_obj_get_child(objects.sysinfo_content_version, SYSINFO_ROW_CONSOLE_FW);
-                if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_version);
-            );
+        // "SET VERSION INFO" al armar la interfaz). Espera el lock de LVGL
+        // como maximo 50 ms para no trabar la tarea Rx (y con ella los PONG).
+        if (objects.sysinfo_content_version && esp_lv_adapter_lock(50) == ESP_OK) {
+            lv_obj_t *row = lv_obj_get_child(objects.sysinfo_content_version, SYSINFO_ROW_CONSOLE_FW);
+            if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_version);
+            esp_lv_adapter_unlock();
         }
         break;
     }
@@ -7965,11 +8020,11 @@ void hmi_handle_reg(uint8_t reg, int32_t value)
         uint8_t  day   = value & 0xFF;
         snprintf(s_console_fw_build_date, sizeof(s_console_fw_build_date),
                  "%04u-%02u-%02u", (unsigned)year, (unsigned)month, (unsigned)day);
-        if (objects.sysinfo_content_version) {
-            HMI_LV_LOCKED(
-                lv_obj_t *row = lv_obj_get_child(objects.sysinfo_content_version, SYSINFO_ROW_CONSOLE_BUILD);
-                if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_build_date);
-            );
+        // Lock de LVGL con maximo 50 ms (ver HMI_REG_FW_VERSION).
+        if (objects.sysinfo_content_version && esp_lv_adapter_lock(50) == ESP_OK) {
+            lv_obj_t *row = lv_obj_get_child(objects.sysinfo_content_version, SYSINFO_ROW_CONSOLE_BUILD);
+            if (row) lv_label_set_text(lv_obj_get_child(row, 1), s_console_fw_build_date);
+            esp_lv_adapter_unlock();
         }
         ESP_LOGI(TAG, "HMI_REG_FW_BUILD_DATE: %s", s_console_fw_build_date);
         break;
